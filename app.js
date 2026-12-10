@@ -28,7 +28,7 @@ let recoveryError=database.error;
 let data=database.value||fresh();
 const [journal,v2,rich,performanceAPI,planImport,overview]=await startupModules;
 let journalAPI=data.trainingJournal?journal:null;
-let dataView='data',selectedPlanId=null,weeklyPlanId=null,weeklyWeek=null,weeklyMetric='tonnage',weeklyLimit=8,weeklyReport=null,planCandidate=null,planError='';
+let dataView='data',selectedPlanId=null,weeklyPlanId=null,weeklyWeek=null,weeklyMetric='progress',weeklyLimit=8,weeklyReport=null,planCandidate=null,planError='';
 let switchPlans=false,switchPlanId=null;
 const exercisePlanFilters=new Map();
 let overviewRevision=null,overviewCatalog=null;
@@ -479,13 +479,15 @@ function weeklyPlot(weeks){
 function weeklyChart(weeks){
  return `<div class="weekly-switch" role="group" aria-label="Wskaźnik wykresu">${Object.entries(weeklyModes).map(([id,label])=>`<button class="btn" type="button" data-weekly-mode="${id}" aria-pressed="${id===weeklyMetric}">${label}</button>`).join('')}</div>
  ${weeklyPlot(weeks)}
- <div class="weekly-detail" data-weekly-detail role="status">${weeklyChartDetail(weeks.find(w=>w.id===weeklyWeek))}</div>`;
+ <div class="weekly-detail" data-weekly-detail role="status">${weeklyChartDetail(weeks.find(w=>w.id===weeklyWeek))}</div>
+ ${weeklyReport.rows.length-1>weeks.length?`<button class="btn weekly-more" type="button" data-weekly-more="more">Pokaż kolejne 8 tygodni <span aria-hidden="true">↓</span></button>`:''}
+ ${weeks.length>8?`<button class="btn weekly-more" type="button" data-weekly-more="collapse">Zwiń do 8 tygodni <span aria-hidden="true">↑</span></button>`:''}`;
 }
 
-function weeklyHistory(weeks,total){
+function weeklyHistory(weeks){
  const progress=weeklyMetric==='progress',key=progress?'tonnage':weeklyMetric;
- return `<div class="weekly-ranges" role="group" aria-label="Zakres historii">${[4,8,12,Infinity].map(size=>`<button class="btn" type="button" data-weekly-range="${size}" aria-pressed="${weeklyLimit===size}">${Number.isFinite(size)?size+' tyg.':'Całość'}</button>`).join('')}</div>
- ${progress&&weeks.length?'<p class="hint">Zmiana tonażu względem poprzedniego tygodnia</p>':''}
+ if(!weeks.length)return '<p class="hint">Brak zakończonych tygodni w historii.</p>';
+ return `${progress?'<p class="hint">Zmiana tonażu względem poprzedniego tygodnia</p>':''}
  ${[...weeks].reverse().map(w=>{
   const change=weekDelta(w,key);
   return `<article class="weekly-history-row" data-week="${w.id}">
@@ -493,15 +495,24 @@ function weeklyHistory(weeks,total){
    <div class="weekly-detail-row"><span>${w.workouts?weekCount(w,'workouts'):'Brak treningów'} · ${weekCount(w,'sets')}</span>${progress?'':`<span class="weekly-${weekTone(change)}" aria-label="Zmiana względem poprzedniego tygodnia">${weekDeltaLabel(change)}</span>`}</div>
    ${w.unknownConvention?'<div class="weekly-no-workouts">Starsze serie · zapisane kg</div>':''}${weeklyIssues(w)}
   </article>`;
- }).join('')}
- ${total>weeks.length?`<button class="btn weekly-more" type="button" data-weekly-more="more">Pokaż kolejne 8 tygodni <span aria-hidden="true">↓</span></button>`:''}
- ${weeks.length>8?`<button class="btn weekly-more" type="button" data-weekly-more="collapse">Zwiń do 8 tygodni <span aria-hidden="true">↑</span></button>`:''}`;
+ }).join('')}`;
 }
 
 function visibleWeeks(){
  const weeks=weeklyReport.rows.filter(w=>!w.inProgress).slice(-weeklyLimit);
  if(!weeks.some(w=>w.id===weeklyWeek))weeklyWeek=weeks.at(-1)?.id??null;
  return weeks;
+}
+
+function weeklySummary(week){
+ const title=week&&week!==weeklyReport.rows.at(-2)?'Wybrany tydzień':'Ostatni zakończony tydzień';
+ return `<div class="weekly-heading"><h2 id="weekly-summary-title">${title}</h2>${week?`<span>${week.id}</span>`:''}</div>
+ <div class="weekly-date">${week?weeklyDates(week)+' · zmiana tydzień do tygodnia':'Brak zakończonych tygodni w historii'}</div>
+ <div class="stat-grid">${weeklyTiles.map(([key,label,unit])=>{
+  const change=weekDelta(week,key);
+  return `<div class="stat-tile weekly-tile" data-weekly-metric="${key}"><small>${label}</small><strong>${weekValue(week,key,unit)}</strong><span class="weekly-${weekTone(change)}">${weekDeltaLabel(change)}</span></div>`;
+ }).join('')}</div>
+ ${week&&!week.workouts?'<p class="hint">Brak treningów w tym tygodniu.</p>':''}${week?weeklyIssues(week):''}`;
 }
 
 function weeklyScreen(){
@@ -513,22 +524,17 @@ function weeklyScreen(){
  <div class="weekly-page">
   <h1>Statystyki tygodniowe</h1>
   <label class="weekly-plan">Plan<select id="weeklyPlan">${all.map(p=>`<option value="${esc(p.id)}" ${p.id===plan.id?'selected':''}>${esc(p.label)}${p.current?' · Aktualny plan':''}</option>`).join('')}</select></label>
-  <section class="card weekly-summary" aria-labelledby="weekly-summary-title">
-   <div class="weekly-heading"><h2 id="weekly-summary-title">Ostatni zakończony tydzień</h2>${last?`<span>${last.id}</span>`:''}</div>
-   <div class="weekly-date">${last?weeklyDates(last)+' · zmiana tydzień do tygodnia':'Brak zakończonych tygodni w historii'}</div>
-   <div class="stat-grid">${weeklyTiles.map(([key,label,unit])=>{
-    const change=weekDelta(last,key);
-    return `<div class="stat-tile weekly-tile" data-weekly-metric="${key}"><small>${label}</small><strong>${weekValue(last,key,unit)}</strong><span class="weekly-${weekTone(change)}">${weekDeltaLabel(change)}</span></div>`;
-   }).join('')}</div>
-   ${last&&!last.workouts?'<p class="hint">Brak treningów w tym tygodniu.</p>':''}${last?weeklyIssues(last):''}
+  <section class="card weekly-summary" data-weekly-summary aria-labelledby="weekly-summary-title">
+   ${weeklySummary(weeks.find(w=>w.id===weeklyWeek))}
   </section>
   <section class="card weekly-chart" aria-labelledby="weekly-chart-title">
    <h2 id="weekly-chart-title">Wykres tygodniowy</h2><div data-weekly-chart>${weeklyChart(weeks)}</div>
   </section>
   ${weeklyCurrent(current,last)}
-  <section class="card weekly-history" aria-labelledby="weekly-history-title">
-   <h2 id="weekly-history-title">Historia tygodniowa</h2><div data-weekly-history>${weeklyHistory(weeks,weeklyReport.rows.length-1)}</div>
-  </section>
+  <details class="card weekly-history">
+   <summary>Szczegółowa tabela tygodniowa</summary>
+   <div data-weekly-history>${weeklyHistory(weeks)}</div>
+  </details>
   <details class="weekly-method"><summary>Jak liczymy tonaż</summary>
    <p class="hint">Tygodnie ISO od poniedziałku do niedzieli według dat treningów w Europe/Warsaw. Zmiany dotyczą sąsiednich zakończonych tygodni z pełnymi wynikami i niezerową podstawą.</p>
    <p class="hint">Tonaż to zapisane obciążenie zewnętrzne × powtórzenia, bez masy ciała i masy sanek. Dwie strony mnożą ciężar tylko przy jawnym zapisie obu stron i ciężarze jednego przyrządu. Starsze serie sumujemy według zapisanych kg, bez przeliczania stron. Osobne zapisy L/P i back-offy liczą się oddzielnie. Segmenty dropsetu zwiększają tonaż i powtórzenia jednej serii. Większy tonaż może wynikać z większej liczby treningów lub serii. Sam tonaż nie wystarcza do potwierdzenia wzrostu siły.</p>
@@ -729,31 +735,32 @@ function importedPlanPanel(){
 on('click',e=>{
  if(e.target.closest('[data-load-backups]'))render();
  const view=e.target.closest('[data-view]'),plan=e.target.closest('[data-select-plan]');
- if(view){switchPlans=false;switchPlanId=null;dataView=view.dataset.view;if(dataView==='weekly'){weeklyPlanId=null;weeklyWeek=null;weeklyLimit=8;}render();}
+ if(view){switchPlans=false;switchPlanId=null;dataView=view.dataset.view;if(dataView==='weekly'){weeklyPlanId=null;weeklyWeek=null;weeklyMetric='progress';weeklyLimit=8;}render();}
  if(plan){selectedPlanId=plan.dataset.selectPlan;render();}
 });
 on('click',e=>{
- const mode=e.target.closest('[data-weekly-mode]'),range=e.target.closest('[data-weekly-range]'),more=e.target.closest('[data-weekly-more]'),point=e.target.closest('[data-weekly-point]');
+ const mode=e.target.closest('[data-weekly-mode]'),more=e.target.closest('[data-weekly-more]'),point=e.target.closest('[data-weekly-point]');
  if(point){
   weeklyWeek=point.dataset.weeklyPoint;
+  const week=visibleWeeks().find(w=>w.id===weeklyWeek);
   for(const button of $('[data-weekly-chart]').querySelectorAll('[data-weekly-point]'))button.setAttribute('aria-pressed',String(button===point));
-  $('[data-weekly-detail]').innerHTML=weeklyChartDetail(visibleWeeks().find(w=>w.id===weeklyWeek));
+  $('[data-weekly-detail]').innerHTML=weeklyChartDetail(week);
+  $('[data-weekly-summary]').innerHTML=weeklySummary(week);
   return;
  }
- if(!mode&&!range&&!more)return;
- const chart=$('[data-weekly-chart]'),history=$('[data-weekly-history]');
+ if(!mode&&!more)return;
+ const chart=$('[data-weekly-chart]');
  const oldScroll=chart.querySelector('[data-weekly-scroll]'),distanceFromEnd=oldScroll?oldScroll.scrollWidth-oldScroll.clientWidth-oldScroll.scrollLeft:0;
  if(mode)weeklyMetric=mode.dataset.weeklyMode;
- if(range)weeklyLimit=Number(range.dataset.weeklyRange);
  if(more)weeklyLimit=more.dataset.weeklyMore==='collapse'?8:weeklyLimit+8;
- const weeks=visibleWeeks();
+ const formerWeek=weeklyWeek,weeks=visibleWeeks();
  chart.innerHTML=weeklyChart(weeks);
- history.innerHTML=weeklyHistory(weeks,weeklyReport.rows.length-1);
+ $('[data-weekly-history]').innerHTML=weeklyHistory(weeks);
+ if(formerWeek!==weeklyWeek)$('[data-weekly-summary]').innerHTML=weeklySummary(weeks.at(-1));
  const scroll=chart.querySelector('[data-weekly-scroll]');
  if(scroll)scroll.scrollLeft=scroll.scrollWidth-scroll.clientWidth-distanceFromEnd;
  const focus=mode?chart.querySelector(`[data-weekly-mode="${weeklyMetric}"]`):
-  range?history.querySelector(`[data-weekly-range="${weeklyLimit}"]`):
-  history.querySelector(`[data-weekly-more="${more.dataset.weeklyMore}"]`)??history.querySelector('[data-weekly-more]')??history.querySelector('[data-weekly-range="8"]');
+  chart.querySelector(`[data-weekly-more="${more.dataset.weeklyMore}"]`)??chart.querySelector('[data-weekly-more]')??chart.querySelector('[data-weekly-mode][aria-pressed="true"]');
  focus?.focus({preventScroll:true});
 });
 on('click',e=>{if(e.target.closest('[data-plan-switch]')){switchPlans=true;switchPlanId=null;render();}if(e.target.closest('[data-switch-cancel]')){switchPlans=false;switchPlanId=null;render();}if(e.target.closest('[data-switch-preview]')&&switchPlanId){selectedPlanId=switchPlanId;render();document.querySelector('[data-selected-plan]').scrollIntoView({block:'start'});}});
