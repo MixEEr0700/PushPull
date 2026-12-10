@@ -1,6 +1,19 @@
 # Plany treningowe i statystyki tygodniowe — Issue #30
 
-## Aktualne wydanie po PR #178 — 10.12.2026
+## Aktualne wydanie po PR #179 — 10.12.2026
+
+**Dane → Statystyki tygodniowe** ma pięć trybów. Tonaż i tonaż na serię używają skali liniowej dopasowanej do danych. Progres procentowy, serie i powtórzenia używają wykresów słupkowych z osią 0%. Dotknięcie punktu lub słupka aktualizuje cztery kafelki. Bieżący tydzień jest pomarańczowy, a jego porównanie jest tymczasowe. Na wykresach liniowych połączenie z poprzednim tygodniem jest przerywane, jeśli obie wartości są dostępne.
+
+Wykresy i tabela pokazują wspólne okno maksymalnie ośmiu tygodni. Domyślne okno obejmuje bieżący tydzień. Zakres można przesunąć gestem poziomym, suwakiem co tydzień lub strzałkami co osiem tygodni. Przycisk „Najnowsze tygodnie” wraca do końca historii. Zmiana trybu zachowuje okno. Dla historii do ośmiu tygodni kontrolki nawigacyjne są ukryte. Numeracja tygodni treningowych, daty i metodologia tonażu zachowują zasady opisane poniżej.
+
+### Punkt kontrolny wydania
+
+- Zatwierdzony commit `4702380b41ff6ef48fed9936c1ae722ed71d97c4`. Tag `checkpoint-pr179` wskazuje commit scalenia `5b3cf5cff5921615c3631f2e3e732dc3b8a0ba51`. [PR #179](https://github.com/MixEEr0700/PushPull/pull/179)
+- Przed scaleniem przeszło 361 testów Node, 373 testy Python/Chromium/PWA oraz kontrola buildu i hashy. Użytkownik potwierdził odbiór wizualny i funkcjonalny. [GitHub Actions](https://github.com/MixEEr0700/PushPull/actions/runs/48541369583)
+- Vercel wdrożył commit scalenia. Strona i service worker zwróciły HTTP 200. Serwowany worker pakietu `c65bddf661882a55a1e88d7f` był identyczny z plikiem z lokalnego buildu. [Wdrożenie](https://vercel.com/mixeer-4437/pushpull/FUhWJfFctpjqcMyMB5Y4r99c9Ywj)
+- Próba Chromium z syntetycznym PPC1 potwierdziła aktualizację z pakietu `d87f40587f936a47491a0176`. Nowy worker zaczekał na zamknięcie starej karty. Po przejściu offline baza i odczytany re-eksport PPC1 miały identyczną treść. Aktualizacja kodu nie wymaga migracji bazy.
+
+## Wydanie PR #178 — 10.12.2026
 
 W **Dane → Statystyki tygodniowe** domyślnie wyświetla się wykres progresu procentowego dla ośmiu zamkniętych tygodni aktywnego planu. Dotknięcie punktu lub słupka zmienia cztery kafelki. Zakres pod wykresem rozwija się po osiem tygodni, szczegółowa tabela startuje zwinięta, a bieżący tydzień ma osobną sekcję realizacji.
 
