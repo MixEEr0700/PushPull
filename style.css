@@ -165,25 +165,29 @@ button:focus-visible,summary:focus-visible{outline:2px solid #39ff74;outline-off
 .weekly-page .weekly-up{color:var(--weekly-up);fill:var(--weekly-up)}
 .weekly-page .weekly-down{color:var(--weekly-down);fill:var(--weekly-down)}
 .weekly-page .weekly-neutral{color:var(--weekly-neutral);fill:var(--weekly-neutral)}
-.weekly-switch{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:9px 0}
-.weekly-switch .btn{min-height:44px;padding:4px 2px;font-size:.81rem}
+.weekly-switch{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px;margin:9px 0}
+.weekly-switch .btn{grid-column:span 2;min-height:44px;padding:4px 2px;font-size:.81rem}
+.weekly-switch .btn:nth-child(n+4){grid-column:span 3}
 .weekly-page .btn[aria-pressed="true"]{border-color:var(--weekly-up);color:var(--weekly-up);background:#15251a}
-.weekly-plot{display:grid;grid-template-columns:46px minmax(0,1fr);margin:2px 0 8px}
+.weekly-plot{display:grid;grid-template-columns:54px minmax(0,1fr);margin:2px 0 8px}
 .weekly-axis{position:relative;font-size:.67rem;color:var(--weekly-neutral);font-variant-numeric:tabular-nums}
 .weekly-axis span{position:absolute;right:4px;transform:translateY(-50%);white-space:nowrap}
-.weekly-scroll{overflow-x:auto;scrollbar-color:#58695d #151a16}
-.weekly-track{position:relative;min-width:calc(var(--weeks)*34px)}
+.weekly-swipe{min-width:0;touch-action:pan-y pinch-zoom}
+.weekly-track{position:relative}
 .weekly-track svg{position:absolute;top:0;left:0;width:100%;height:150px;pointer-events:none;overflow:visible}
 .weekly-line,.weekly-grid,.weekly-zero,.weekly-gap{vector-effect:non-scaling-stroke}
 .weekly-line{stroke:#739583;stroke-width:1.8}
+.weekly-line-ongoing{stroke:var(--weekly-current);stroke-dasharray:5 4}
+.weekly-page .weekly-ongoing{color:var(--weekly-current);fill:var(--weekly-current)}
 .weekly-grid{stroke:var(--weekly-rule)}
 .weekly-zero{stroke:#8b9b90;stroke-width:1.25}
 .weekly-gap{stroke:var(--weekly-neutral);stroke-width:1.5}
 .weekly-week-buttons{display:grid;grid-template-columns:repeat(var(--weeks),minmax(0,1fr))}
 .weekly-week-button{height:184px;min-width:0;border:0;border-radius:4px;padding:0 0 2px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:3px;background:transparent;color:var(--weekly-neutral);font-size:.68rem;line-height:1.1;-webkit-tap-highlight-color:transparent}
-.weekly-week-button>span{white-space:nowrap;font-size:.55rem}
+.weekly-week-button>span{font-size:.55rem;text-wrap:balance}
 .weekly-week-button small{font-size:inherit}
 .weekly-week-button[aria-pressed="true"]{background:#39ff7414;box-shadow:inset 0 -2px var(--weekly-up);color:#e4f5e8}
+.weekly-week-button.weekly-ongoing[aria-pressed="true"]{background:#ffb75d1c;box-shadow:inset 0 -2px var(--weekly-current)}
 .weekly-page button:focus-visible,.weekly-page summary:focus-visible{outline:2px solid var(--weekly-up);outline-offset:-2px}
 .weekly-detail{min-height:50px;padding:6px 8px;border:1px solid var(--weekly-rule);border-radius:7px}
 .weekly-detail-row{font-size:.79rem;line-height:1.4;margin:2px 0}
@@ -197,7 +201,11 @@ button:focus-visible,summary:focus-visible{outline:2px solid #39ff74;outline-off
 .weekly-history>summary{cursor:pointer;font-size:1.04rem;font-weight:700;line-height:1.3;padding:5px 0}
 .weekly-history[open]>summary{margin-bottom:8px}
 .weekly-history-row{padding:8px 0;border-top:1px solid var(--weekly-rule)}
-.weekly-more{display:flex;align-items:center;justify-content:center;gap:7px;width:100%;min-height:44px;margin-top:8px}
+.weekly-window{margin:4px 0 8px;text-align:center;color:var(--weekly-neutral);font-size:.79rem}
+.weekly-window-controls{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;gap:8px;margin:5px 0}
+.weekly-window-controls .btn,.weekly-latest{min-height:44px}
+.weekly-window-controls input{min-width:0;width:100%;margin:0;accent-color:var(--weekly-up)}
+.weekly-latest{width:100%;margin-top:3px}
 .weekly-issues,.weekly-method{font-size:.78rem;color:var(--weekly-neutral);margin-top:7px}
 .weekly-issues summary,.weekly-method summary{cursor:pointer;padding:5px 0}
 .weekly-issues ul{margin:4px 0;padding-left:22px}

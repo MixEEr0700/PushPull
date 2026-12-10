@@ -192,6 +192,8 @@ test('weekly external load respects both, L/P, drops, back-offs and an explicit 
  assert.equal(incomplete.delta.sets.percent,-87.5);
  assert.equal(current.inProgress,true);
  assert.equal(current.delta.tonnage,null);
+ assert.equal(current.provisionalDelta.tonnage,null,'an incomplete previous week is not a base');
+ assert.equal(current.provisionalDelta.sets.percent,-100);
  assert.deepEqual(d,before);
  assert.equal(first.status,'done');assert.equal(second.status,'done');
 });
@@ -215,6 +217,11 @@ test('weekly percentages follow adjacent weeks across ISO years, including pause
  assert.equal(rows[1].workouts,2);
  assert.equal(rows.at(-1).workouts,1);
  assert.equal(rows.at(-1).inProgress,true);
+ assert.equal(rows.at(-1).provisionalDelta.tonnage.percent,null,'a provisional comparison also needs a nonzero base');
+ assert.equal(rows.at(-1).provisionalDelta.tonnagePerSet,null);
+ const live=weeklyStats(d,UNASSIGNED,{today:'2021-01-06'}).rows.at(-1);
+ assert.equal(live.delta.tonnage,null);
+ assert.equal(live.provisionalDelta.tonnage.percent,100);
  const settled=weeklyStats(d,UNASSIGNED,{today:'2021-02-01'}).rows;
  assert.equal(settled[4].delta.tonnage.percent,null,'a completed zero week supplies no denominator');
  assert.equal(settled[4].delta.tonnagePerSet,null,'the missing per-set value is not a zero observation');
