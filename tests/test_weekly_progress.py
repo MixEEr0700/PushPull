@@ -18,7 +18,7 @@ class WeeklyProgress(BrowserHarness):
         # repetitions. None of these values come from a user's backup.
         expect(self.page.locator('[data-act=start]')).to_be_visible()
         workouts = [
-            ['2026-07-20', 40, 4], ['2026-09-14', 50, 5],
+            ['2026-04-27', 40, 4], ['2026-09-14', 50, 5],
             ['2026-10-12', 62, 10], ['2026-10-13', 10, 1, 'unknown'],
             ['2026-10-19', 80, 10], ['2026-10-26', 100, 8],
             ['2026-11-03', 80, 10], ['2026-11-04', 20, 6, 'extra'],
@@ -34,7 +34,7 @@ class WeeklyProgress(BrowserHarness):
             if(!db.model)await db.prepareModel({backupText:JSON.stringify(db.export()),ownerId:owner});
             const data=structuredClone(db.value);
             data.trainingJournal=j.initialize(owner);
-            v.activate(data,'2026-07-20T08:00:00.000Z');
+            v.activate(data,'2026-04-27T08:00:00.000Z');
             for(const [date,kg,count,kind] of workouts){
               const s={id:crypto.randomUUID(),date,status:'done',seq:data.sessions.length+1,type:'PUSH A'};
               data.sessions.push(s);await j.startSession(data,s,date+'T10:00:00.000Z');
@@ -114,17 +114,30 @@ class WeeklyProgress(BrowserHarness):
         expect(tiles.locator('strong')).to_have_text(['0 kg', '—', '0', '0'])
 
         self.page.evaluate('window.weeklyScreen = document.querySelector(".weekly-page")')
-        chart.locator('[data-weekly-more=more]').tap()
-        expect(history.locator('[data-week]')).to_have_count(16)
-        expect(chart.locator('[data-weekly-point]')).to_have_count(16)
-        expect(chart.locator('[data-weekly-mode=progress]')).to_have_attribute('aria-pressed', 'true')
-        expect(chart.locator('[data-weekly-point="2026-W46"]')).to_have_attribute('aria-pressed', 'true')
-        chart.locator('[data-weekly-more=more]').tap()
-        expect(history.locator('[data-week]')).to_have_count(20)
-        expect(history.locator('[data-week]').last).to_have_attribute('data-week', '2026-W30')
+        for count in (16, 24, 32):
+            chart.locator('[data-weekly-more=more]').tap()
+            expect(history.locator('[data-week]')).to_have_count(count)
+            expect(chart.locator('[data-weekly-point]')).to_have_count(count)
+            expect(chart.locator('[data-weekly-point] span')).to_have_text(
+                [f'Tydz. {n}' for n in range(33-count, 33)]
+            )
+            expect(history.locator('.weekly-history-row .weekly-detail-row:first-child span strong')).to_have_text(
+                [f'Tydzień {n}' for n in range(32, 32-count, -1)]
+            )
+            expect(chart.locator('[data-weekly-mode=progress]')).to_have_attribute('aria-pressed', 'true')
+            expect(chart.locator('[data-weekly-point="2026-W46"]')).to_have_attribute('aria-pressed', 'true')
+        expect(history.locator('[data-week]').last).to_have_attribute('data-week', '2026-W18')
         expect(chart.locator('[data-weekly-more=more]')).to_have_count(0)
+        expect(chart.locator('[data-weekly-point]').first.locator('small')).to_have_text('27.04')
+        expect(history.locator('[data-week]').last).to_contain_text('27.04 – 03.05.2026')
+        for mode in ('tonnage', 'tonnagePerSet'):
+            chart.locator(f'[data-weekly-mode={mode}]').tap()
+            expect(chart.locator('svg circle')).to_have_count(8)
+            expect(chart.locator('[data-weekly-point]')).to_have_count(32)
+            expect(history.locator('[data-week]')).to_have_count(32)
+        chart.locator('[data-weekly-mode=progress]').tap()
         self.capture('04-historia')
-        chart.locator('[data-weekly-point="2026-W30"]').tap()
+        chart.locator('[data-weekly-point="2026-W18"]').tap()
         expect(tiles.locator('strong')).to_have_text(['1\xa0600 kg', '400 kg', '4', '40'])
         chart.locator('[data-weekly-more=collapse]').tap()
         expect(chart.locator('[data-weekly-point]')).to_have_count(8)
@@ -140,8 +153,17 @@ class WeeklyProgress(BrowserHarness):
         expect(chart.get_by_role('status')).to_contain_text('−8,6%')
         self.capture('03-na-serie')
         self.assertEqual(self.state(), before)
+        self.page.clock.set_fixed_time(datetime.datetime(2027, 1, 12, 10, tzinfo=datetime.timezone.utc))
         self.page.reload()
         self.assertEqual(self.state(), before)
+        self.page.locator('[data-tab=settings]').tap()
+        self.page.locator('[data-view=weekly]').tap()
+        expect(chart.locator('[data-weekly-point="2026-W53"] span')).to_have_text('Tydz. 36')
+        expect(chart.locator('[data-weekly-point="2027-W01"] span')).to_have_text('Tydz. 37')
+        self.page.locator('.weekly-history > summary').tap()
+        expect(history.locator('[data-week="2027-W01"]')).to_contain_text('Tydzień 37')
+        expect(history.locator('[data-week="2027-W01"]')).to_contain_text('Brak treningów')
+        expect(current.locator('.weekly-heading span')).to_have_text('Tydzień 38')
 
     def capture(self, name):
         destination = os.environ.get('PUSHPULL_WEEKLY_SCREENSHOTS')

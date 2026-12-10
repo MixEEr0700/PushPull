@@ -390,6 +390,7 @@ const weeklyDates=week=>{
  const fromYear=week.from.slice(0,4),toYear=week.to.slice(0,4);
  return weeklyDate(week.from)+(fromYear===toYear?'':'.'+fromYear)+' – '+weeklyDate(week.to)+'.'+toYear;
 };
+const weekLabel=week=>'Tydzień '+week.number;
 const weekPercent=value=>weeklyPercent.format(value/100).replace('-','−');
 const weekTone=value=>value>0?'up':value<0?'down':'neutral';
 const weekValue=(week,key,unit='')=>week?.[key]==null?'—':(week.missing[key]?'≥ ':'')+weeklyNumber.format(week[key])+(unit?' '+unit:'');
@@ -417,7 +418,7 @@ function weeklyCurrent(week,previous){
  const unavailable=week.missing.tonnage?'Bieżący tonaż ma niepełne dane.':'Brak pełnej, niezerowej podstawy porównania.';
  const attainment=ratio===null?'—':weeklyNumber.format(ratio)+'%';
  return `<section class="card weekly-current" aria-labelledby="weekly-current-title">
-  <div class="weekly-heading"><h2 id="weekly-current-title">Bieżący tydzień</h2><span>${week.id}</span></div>
+  <div class="weekly-heading"><h2 id="weekly-current-title">Bieżący tydzień</h2>${week.number===null?'':`<span>${weekLabel(week)}</span>`}</div>
   <div class="weekly-date">${weeklyDates(week)}</div>
   <div class="weekly-current-total"><strong>${weekValue(week,'tonnage','kg')}</strong><span>${weekCount(week,'workouts')} · ${weekCount(week,'sets')}</span></div>
   <div class="weekly-target-label"><span>Tonaż poprzedniego tygodnia</span><strong>${attainment}</strong></div>
@@ -438,7 +439,7 @@ function weeklyChartDetail(week){
  const value=weeklyMetric==='progress'?weekDeltaLabel(percentage):weekValue(week,key,'kg');
  let status=week.missing[key]?'Brak pełnych danych':!week.workouts?'Brak treningów':'';
  if(percentage===null&&!status)status=weeklyMetric==='progress'?'Brak porównania z poprzednim tygodniem':'';
- return `<div class="weekly-detail-row"><span><strong>${week.id}</strong> · ${weeklyDates(week)}</span><strong class="weekly-${weekTone(percentage)}">${value}</strong></div>
+ return `<div class="weekly-detail-row"><span><strong>${weekLabel(week)}</strong> · ${weeklyDates(week)}</span><strong class="weekly-${weekTone(percentage)}">${value}</strong></div>
  <div class="weekly-detail-row"><span>${weekCount(week,'workouts')} · ${weekCount(week,'sets')}</span><span>${status||(weeklyMetric==='progress'?'Względem poprzedniego tygodnia':weekDeltaLabel(percentage))}</span></div>`;
 }
 
@@ -471,7 +472,7 @@ function weeklyPlot(weeks){
    <svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-hidden="true">
     ${ticks.map(value=>`<line class="${value===0?'weekly-zero':'weekly-grid'}" x2="${width}" y1="${y(value)}" y2="${y(value)}"/>`).join('')}${marks}
    </svg>
-   <div class="weekly-week-buttons">${weeks.map(w=>`<button type="button" class="weekly-week-button" data-weekly-point="${w.id}" aria-pressed="${w===selection}" aria-label="${w.id}, ${weeklyDates(w)}, ${weeklyMetric==='progress'?weekDeltaLabel(weeklyChartMetric(w)):weekValue(w,weeklyMetric,'kg')}"><span>${w.id.slice(-3)}</span><small>${weeklyDate(w.from)}</small></button>`).join('')}</div>
+   <div class="weekly-week-buttons">${weeks.map(w=>`<button type="button" class="weekly-week-button" data-weekly-point="${w.id}" aria-pressed="${w===selection}" aria-label="${weekLabel(w)}, ${weeklyDates(w)}, ${weeklyMetric==='progress'?weekDeltaLabel(weeklyChartMetric(w)):weekValue(w,weeklyMetric,'kg')}"><span>Tydz. ${w.number}</span><small>${weeklyDate(w.from)}</small></button>`).join('')}</div>
   </div></div>
  </div>`;
 }
@@ -491,7 +492,7 @@ function weeklyHistory(weeks){
  ${[...weeks].reverse().map(w=>{
   const change=weekDelta(w,key);
   return `<article class="weekly-history-row" data-week="${w.id}">
-   <div class="weekly-detail-row"><span><strong>${w.id}</strong> · ${weeklyDates(w)}</span><strong class="${progress?'weekly-'+weekTone(change):''}">${progress?weekDeltaLabel(change):weekValue(w,key,'kg')}</strong></div>
+   <div class="weekly-detail-row"><span><strong>${weekLabel(w)}</strong> · ${weeklyDates(w)}</span><strong class="${progress?'weekly-'+weekTone(change):''}">${progress?weekDeltaLabel(change):weekValue(w,key,'kg')}</strong></div>
    <div class="weekly-detail-row"><span>${w.workouts?weekCount(w,'workouts'):'Brak treningów'} · ${weekCount(w,'sets')}</span>${progress?'':`<span class="weekly-${weekTone(change)}" aria-label="Zmiana względem poprzedniego tygodnia">${weekDeltaLabel(change)}</span>`}</div>
    ${w.unknownConvention?'<div class="weekly-no-workouts">Starsze serie · zapisane kg</div>':''}${weeklyIssues(w)}
   </article>`;
@@ -506,7 +507,7 @@ function visibleWeeks(){
 
 function weeklySummary(week){
  const title=week&&week!==weeklyReport.rows.at(-2)?'Wybrany tydzień':'Ostatni zakończony tydzień';
- return `<div class="weekly-heading"><h2 id="weekly-summary-title">${title}</h2>${week?`<span>${week.id}</span>`:''}</div>
+ return `<div class="weekly-heading"><h2 id="weekly-summary-title">${title}</h2>${week?`<span>${weekLabel(week)}</span>`:''}</div>
  <div class="weekly-date">${week?weeklyDates(week)+' · zmiana tydzień do tygodnia':'Brak zakończonych tygodni w historii'}</div>
  <div class="stat-grid">${weeklyTiles.map(([key,label,unit])=>{
   const change=weekDelta(week,key);
@@ -519,6 +520,7 @@ function weeklyScreen(){
  const catalog=planCatalog(),all=overview.plans(data,catalog),plan=all.find(p=>p.id===weeklyPlanId)??all.find(p=>p.current);
  weeklyPlanId=plan.id;
  weeklyReport=overview.weeklyStats(data,plan.id,{catalog});
+ weeklyReport.rows.forEach((week,index)=>{week.number=weeklyReport.totals.workouts?index+1:null;});
  const weeks=visibleWeeks(),current=weeklyReport.rows.at(-1),last=weeklyReport.rows.at(-2);
  return `<button class="btn" data-view="data">‹ Dane</button>
  <div class="weekly-page">
