@@ -1,4 +1,5 @@
 """Unified plans + real local workouts; all plans/data synthetic, Google simulated."""
+import datetime
 from test_browser import json_release
 from test_browser import add_drop,confirm_restore,open_result_panel,seed_historical_editor,LEGACY_PAIRS
 from pathlib import Path
@@ -23,9 +24,6 @@ class PlanOverview(BrowserHarness):
     def weekly(self,plan=None):
         self.settings();self.page.locator('[data-view=weekly]').click()
         if plan:self.page.locator('#weeklyPlan').select_option(plan)
-        self.page.locator('#weeklyRange [name=from]').fill('2026-10-05')
-        self.page.locator('#weeklyRange [name=to]').fill('2026-10-25')
-        self.page.locator('#weeklyRange button').click()
 
     def metric(self,key,value):
         self.assertEqual(self.page.locator(f'[data-weekly-metric="{key}"] strong').inner_text().replace('\xa0','').replace(' ',''),value)
@@ -45,10 +43,14 @@ class PlanOverview(BrowserHarness):
             if eid=='TEST-5': f=seed_historical_editor(self.page,LEGACY_PAIRS)
             self.save(f)
         self.page.locator('[data-act=finish]').click();expect(self.page.locator('[data-act=start]')).to_be_visible();before=self.state()
+        self.page.clock.set_fixed_time(datetime.datetime(2026,10,26,10,tzinfo=datetime.timezone.utc))
         self.weekly();expect(self.page.locator('#weeklyPlan')).to_have_value('synthetic-v3')
-        self.metric('tonnage','1280kg');self.metric('sets','7');self.metric('reps','64');self.metric('workouts','1')
-        expect(self.page.locator('[data-week="2026-W42"]')).to_contain_text('0 treningów')
-        expect(self.page.locator('[data-week="2026-W43"]')).to_contain_text('Częściowy tydzień')
+        self.metric('tonnage','1280kg');self.metric('sets','7');self.metric('reps','64')
+        self.page.locator('.weekly-history > summary').click()
+        expect(self.page.locator('[data-week="2026-W42"]')).to_have_count(0)
+        expect(self.page.locator('[data-week="2026-W43"]')).to_contain_text('1 trening')
+        expect(self.page.locator('.weekly-current .weekly-heading span')).to_have_text('Tydzień 2')
+        expect(self.page.locator('[data-week="2026-W43"]')).to_contain_text('Tydzień 1')
         self.page.locator('#weeklyPlan').select_option('v2-owner-2026-10-22');self.metric('tonnage','600kg');self.metric('sets','6')
         self.assertEqual(self.state(),before)
         self.page.locator('[data-tab=calendar]').click();self.page.locator('[data-day="2026-10-19"]').click()
@@ -61,9 +63,13 @@ class PlanOverview(BrowserHarness):
         # the ordinary equal-pair control now correctly changes both sides.
         f=seed_historical_editor(self.page,"d.performance.rows[0].segments[0].kg='9'")
         f.locator('[data-row="0"][data-field=kg]').fill('5');self.save(f)
-        self.weekly('v2-owner-2026-10-22');self.metric('tonnage','550kg')
-        expect(self.page.locator('[data-week="2026-W42"]')).to_contain_text('550')
-        self.page.locator('[data-weekly-metric=workouts]').click();expect(self.page.locator('[data-week="2026-W42"]')).to_contain_text('1 treningów')
+        self.weekly('v2-owner-2026-10-22');self.metric('tonnage','0kg')
+        self.page.locator('[data-weekly-mode=tonnage]').click()
+        self.page.locator('.weekly-history > summary').click()
+        expect(self.page.locator('[data-week="2026-W42"]')).to_contain_text('Tydzień 1')
+        expect(self.page.locator('[data-week="2026-W42"]')).to_contain_text('550 kg')
+        expect(self.page.locator('[data-week="2026-W42"]')).to_contain_text('1 trening')
+        expect(self.page.locator('[data-week="2026-W43"]')).to_contain_text('Brak treningów')
         self.assertEqual(self.state()['trainingJournal']['sessionSnapshots'],before['trainingJournal']['sessionSnapshots'])
         self.assertTrue(self.page.evaluate('document.documentElement.scrollWidth<=innerWidth'));self.assertFalse(self.alerts,self.alerts)
 

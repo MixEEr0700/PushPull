@@ -77,8 +77,8 @@ export function plans(data,catalog=null){
 /** One execution row = one performed set (L/P separate); drop segments are not extra sets.
  * Unknown legacy series are missing metrics, never inferred from plan targets.
  */
-export function entryTotals(data,entry){
- const native=structuredSnapshot(snapshotFor(data,entry.sessionId))&&entry.performance?.version===2;
+export function entryTotals(data,entry,snapshot=snapshotFor(data,entry.sessionId)){
+ const native=structuredSnapshot(snapshot)&&entry.performance?.version===2;
  const segments=native?flatten(entry.performance):entry.series;
  if(!Array.isArray(segments)||!segments.length)return {tonnage:null,sets:null,reps:null};
  const valid=segments.every(s=>Number.isFinite(Number(s.kg))&&Number(s.kg)>=0&&Number.isSafeInteger(Number(s.reps))&&Number(s.reps)>0);
@@ -89,31 +89,107 @@ export function entryTotals(data,entry){
  if(basis==='sled')totals.tonnageKind='recorded-load';
  return totals;
 }
-export function weeklyStats(data,planId,{from,to,today=warsawDate(),catalog=null}={}){
- date(today);to??=today;from??=iso(new Date(+date(weekOf(to).from)-77*DAY));date(from);date(to);
- if(from>to)throw Error('Początek zakresu musi poprzedzać koniec.');
- if((date(to)-date(from))/DAY>36400)throw Error('Wybierz zakres nie dłuższy niż 100 lat.');
- const rows=[],byWeek=new Map();
- for(let d=date(weekOf(from).from);iso(d)<=to;d=new Date(+d+7*DAY)){
-  const w={...weekOf(iso(d)),tonnage:0,sets:0,reps:0,workouts:0,missing:{tonnage:0,sets:0,reps:0,workouts:0},unknownConvention:0,additionalLoadTonnage:0,recordedSledTonnage:0};
-  w.partial=w.from<from||w.to>to||w.to>today;rows.push(w);byWeek.set(w.id,w);
+const VOLUME_METRICS=['tonnage','sets','reps'];
+const WEEK_METRICS=[...METRICS,'tonnagePerSet'];
+
+function weeklyResult(data,entry,snapshot,position){
+ const native=structuredSnapshot(snapshot)&&entry.performance?.version===2;
+ const totals=entryTotals(data,entry,snapshot);
+ if(totals.sets===null)return {totals,reason:'series'};
+ if(totals.reps===null)return {totals,reason:'invalid-series'};
+ if(!native)return {totals,legacy:!position?.loadConvention?.basis};
+
+ const load=entry.performance.loadConvention;
+ if(!load?.basis)return {totals:{...totals,tonnage:null},reason:'convention'};
+ if(load.unit!=='kg')return {totals:{...totals,tonnage:null},reason:'unit'};
+ if(!position||load.unit!==position.loadConvention.unit||
+    position.loadConvention.basis!==null&&load.basis!==position.loadConvention.basis&&entry.performance.conventionExplicit!==true){
+  return {totals:{...totals,tonnage:null},reason:'binding'};
  }
- let invalidDates=0;
- for(const s of data.sessions){
-  if(s.status!=='done'||sessionPlanId(data,s,catalog)!==planId)continue;
-  let week;try{week=weekOf(s.date);}catch{invalidDates++;continue;}
-  if(s.date<from||s.date>to)continue;const w=byWeek.get(week.id);w.workouts++;
-  const entries=data.entries.filter(e=>e.sessionId===s.id);
-  if(!entries.length){for(const k of ['tonnage','sets','reps'])w.missing[k]++;}
-  for(const e of entries){
-   const totals=entryTotals(data,e);
-   if(totals.tonnageKind==='additional-load'&&totals.additionalLoadTonnage!==null)w.additionalLoadTonnage+=totals.additionalLoadTonnage;
+ // Weekly volume measures external load. A bodyweight-extra result supplies that
+ // exact value even though its total load (including body mass) is unavailable.
+ if(totals.tonnageKind==='additional-load')totals.tonnage=totals.additionalLoadTonnage;
+ return {totals};
+}
+
+function weekChange(week,previous,metric){
+ const value=week[metric],base=previous?.[metric];
+ if(!previous||week.partial||previous.partial||week.missing[metric]||previous.missing[metric]||value===null||base===null)return null;
+ return {absolute:value-base,percent:base===0?null:100*(value/base-1)};
+}
+
+export function weeklyStats(data,planId,{from,to,today=warsawDate(),catalog=null}={}){
+ date(today);
+ const boundTo=to??today;
+ date(boundTo);
+ if(from!==undefined){
+  date(from);
+  if(from>boundTo)throw Error('Początek zakresu musi poprzedzać koniec.');
+ }
+ const sessions=[];
+ let invalidDates=0,firstWeek=null;
+ for(const session of data.sessions){
+  if(session.status!=='done'||sessionPlanId(data,session,catalog)!==planId)continue;
+  let week;
+  try{week=weekOf(session.date);}catch{invalidDates++;continue;}
+  if(session.date>today||session.date>boundTo||from!==undefined&&session.date<from)continue;
+  sessions.push({session,week});
+  if(firstWeek===null||week.from<firstWeek)firstWeek=week.from;
+ }
+
+ // The default range starts with the first saved completed workout. An empty
+ // history still has a current week, but no invented historical rows.
+ const rows=[],byWeek=new Map(),start=from??firstWeek??weekOf(boundTo).from,end=date(boundTo);
+ for(let d=date(weekOf(start).from);d<=end;d=new Date(+d+7*DAY)){
+  const w={...weekOf(iso(d)),tonnage:0,sets:0,reps:0,workouts:0,tonnagePerSet:null,
+   missing:Object.fromEntries(WEEK_METRICS.map(k=>[k,0])),issues:[],unknownConvention:0,
+   additionalLoadTonnage:0,recordedSledTonnage:0};
+  w.inProgress=w.from<=today&&today<=w.to;
+  w.partial=w.from<start||w.to>boundTo||w.to>=today;
+  rows.push(w);
+  byWeek.set(w.id,w);
+ }
+ const entriesBySession=new Map(sessions.map(({session})=>[session.id,[]]));
+ for(const entry of data.entries)entriesBySession.get(entry.sessionId)?.push(entry);
+ for(const {session,week} of sessions){
+  const w=byWeek.get(week.id),entries=entriesBySession.get(session.id);
+  const saved=snapshotFor(data,session.id),snapshot=saved?.id===session.journalSnapshotId?saved:null;
+  const positions=snapshot?.model.positions.filter(p=>p.planVersionId===snapshot.planVersionId&&p.unitId===snapshot.unitId)??[];
+  const legacyExercises=recordedVersion(catalog,session)?.exercises??[];
+  w.workouts++;
+  if(!entries.length){
+   // A plan gives historical labels, not evidence that an unlogged set was performed.
+   const expected=positions.length?positions.map(p=>({id:p.exerciseId,name:p.label})):legacyExercises;
+   const unresolved=expected.filter(e=>!(session.skippedExerciseIds??[]).includes(e.id));
+   if(!expected.length||unresolved.length){
+    for(const k of VOLUME_METRICS)w.missing[k]++;
+    for(const e of unresolved.length?unresolved:[{name:session.type}]){
+     w.issues.push({date:session.date,exercise:e.name,reason:'no-results'});
+    }
+   }
+  }
+  for(const entry of entries){
+   const position=positions.find(p=>p.id===entry.journalPositionId&&entry.journalSnapshotId===snapshot.id&&p.exerciseId===entry.exerciseId&&p.variantId===entry.journalVariantId);
+   const historicalName=position?.label??positions.find(p=>p.exerciseId===entry.exerciseId)?.label??legacyExercises.find(e=>e.id===entry.exerciseId)?.name??data.exercises?.[session.type]?.find(e=>e.id===entry.exerciseId)?.name;
+   const {totals,reason,legacy}=weeklyResult(data,entry,snapshot,position);
+   if(reason)w.issues.push({date:session.date,exercise:historicalName??entry.exerciseId,reason});
+   if(legacy)w.unknownConvention++;
+   if(totals.tonnageKind==='additional-load'&&totals.tonnage!==null)w.additionalLoadTonnage+=totals.tonnage;
    if(totals.tonnageKind==='recorded-load'&&totals.tonnage!==null)w.recordedSledTonnage+=totals.tonnage;
-   for(const k of ['tonnage','sets','reps']){if(totals[k]===null)w.missing[k]++;else w[k]+=totals[k];}
-   if(!e.performance?.loadConvention?.basis)w.unknownConvention++;
+   for(const k of VOLUME_METRICS){
+    if(totals[k]===null)w.missing[k]++;
+    else w[k]+=totals[k];
+   }
   }
  }
- rows.forEach((w,i)=>{const prev=rows[i-1];w.delta={};for(const k of METRICS){w.delta[k]=!prev||w.partial||prev.partial||w.missing[k]||prev.missing[k]?null:{absolute:w[k]-prev[k],percent:prev[k]===0?null:100*(w[k]/prev[k]-1)};}});
- const totals=Object.fromEntries(METRICS.map(k=>[k,rows.reduce((n,w)=>n+w[k],0)])),missing=Object.fromEntries(METRICS.map(k=>[k,rows.reduce((n,w)=>n+w.missing[k],0)]));
- return {from,to,rows,totals,missing,invalidDates};
+ rows.forEach(w=>{
+  w.missing.tonnagePerSet=w.missing.tonnage+w.missing.sets;
+  if(!w.missing.tonnagePerSet&&w.sets>0)w.tonnagePerSet=w.tonnage/w.sets;
+ });
+ rows.forEach((w,i)=>{
+  w.delta=Object.fromEntries(WEEK_METRICS.map(k=>[k,weekChange(w,rows[i-1],k)]));
+ });
+ const totals=Object.fromEntries(METRICS.map(k=>[k,rows.reduce((n,w)=>n+w[k],0)]));
+ const missing=Object.fromEntries(METRICS.map(k=>[k,rows.reduce((n,w)=>n+w.missing[k],0)]));
+ return {from:start,to:boundTo,rows,totals,missing,invalidDates};
 }
