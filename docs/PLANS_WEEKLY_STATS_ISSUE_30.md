@@ -1,5 +1,22 @@
 # Plany treningowe i statystyki tygodniowe — Issue #30
 
+## Aktualne wydanie po PR #178 — 10.12.2026
+
+W **Dane → Statystyki tygodniowe** domyślnie wyświetla się wykres progresu procentowego dla ośmiu zamkniętych tygodni aktywnego planu. Dotknięcie punktu lub słupka zmienia cztery kafelki. Zakres pod wykresem rozwija się po osiem tygodni, szczegółowa tabela startuje zwinięta, a bieżący tydzień ma osobną sekcję realizacji.
+
+Widoczna numeracja rozpoczyna się od tygodnia pierwszego zakończonego treningu wybranego planu i obejmuje przerwy oraz przełom roku. Daty pozostają widoczne. Grupowanie wykorzystuje tygodnie ISO i strefę Europe/Warsaw. Procent porównuje sąsiednie zakończone tygodnie przy pełnych danych i niezerowej podstawie.
+
+Tonaż tygodniowy uwzględnia zapisane obciążenie zewnętrzne, w tym obciążenie dodatkowe do masy ciała. Mnożnik ×2 wymaga jawnego wykonania `both` oraz konwencji `per-implement`. Odczyt respektuje historyczny snapshot i `conventionExplicit`. Oddzielne zapisy L/P i back-offy liczą się osobno, a segmenty dropsetu zwiększają tonaż jednej serii. Rzeczywiste braki danych są oznaczane wraz z przyczyną.
+
+### Punkt kontrolny wydania
+
+- Zatwierdzony commit `fd06b0d84bd73c20f573e50a36408661c1a52856`. Tag `checkpoint-pr178` wskazuje commit scalenia `306e9323d578ec174f8c050c50a1cab659612fb0`. [PR #178](https://github.com/MixEEr0700/PushPull/pull/178)
+- Przed scaleniem przeszło 361 testów Node, 372 testy Python/Chromium/PWA oraz kontrola buildu i hashy. Użytkownik potwierdził odbiór wizualny podglądu. [GitHub Actions](https://github.com/MixEEr0700/PushPull/actions/runs/48508163881)
+- Vercel wdrożył commit scalenia na produkcji. Strona i service worker zwróciły HTTP 200. Serwowany worker pakietu `d87f40587f936a47491a0176` był identyczny z plikiem z lokalnego buildu. [Wdrożenie](https://vercel.com/mixeer-4437/pushpull/CEdtg3nMsvYbWcHZmhhEkw8JCU6G)
+- Próba Chromium z syntetycznym PPC1 potwierdziła aktualizację z pakietu `251e29aa206871423da9b388`. Nowy worker zaczekał na zamknięcie starej karty. Po przejściu offline baza i odczytany re-eksport PPC1 miały identyczną treść. Aktualizacja kodu nie wymaga migracji bazy.
+
+## Wdrożenie pierwotne Issue #30
+
 Realizacja [zatwierdzonego kierunku](PLANY_I_STATYSTYKI_KIERUNEK_2026-10-23.md), na bazie main `133bbd7`. Nowy ekran **Dane → Plany treningowe** zastępuje osobne kontrolki V2. Dolna nawigacja, karty treningowe, CSS Matrix, ćwiczenia, konwencje tonażu i lokalny zapis pozostają zachowane. Nie jest wykonywana migracja ani automatyczna aktywacja planu.
 
 ## Plany
