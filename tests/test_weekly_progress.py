@@ -73,8 +73,8 @@ class WeeklyProgress(BrowserHarness):
         expect(chart.locator('svg rect.weekly-neutral')).to_have_count(1)
         expect(chart.locator('svg rect.weekly-down')).to_have_count(1)
         expect(chart.locator('[data-weekly-point]')).to_have_count(8)
-        expect(self.page.locator('[data-weekly-range]')).to_have_count(0)
-        expect(chart.get_by_role('button', name='Pokaż kolejne 8 tygodni')).to_be_visible()
+        expect(chart.locator('[data-weekly-range]')).to_have_value('24')
+        expect(chart.locator('[data-weekly-window-label]')).to_have_text('Tygodnie 25–32')
         self.capture('02-progres')
 
         chart.locator('[data-weekly-point="2026-W44"]').tap()
@@ -137,44 +137,50 @@ class WeeklyProgress(BrowserHarness):
         expect(tiles.locator('strong')).to_have_text(['0 kg', '—', '0', '0'])
 
         self.page.evaluate('window.weeklyScreen = document.querySelector(".weekly-page")')
-        for count in (16, 24, 32):
-            chart.locator('[data-weekly-more=more]').tap()
-            expect(history.locator('[data-week]')).to_have_count(count)
-            expect(chart.locator('[data-weekly-point]')).to_have_count(count)
-            expect(chart.locator('[data-weekly-point] span')).to_have_text(
-                [f'Tydz. {n}' for n in range(33-count, 33)]
-            )
-            expect(history.locator('.weekly-history-row .weekly-detail-row:first-child span strong')).to_have_text(
-                [f'Tydzień {n}' for n in range(32, 32-count, -1)]
-            )
-            expect(chart.locator('[data-weekly-mode=progress]')).to_have_attribute('aria-pressed', 'true')
-            expect(chart.locator('[data-weekly-point="2026-W46"]')).to_have_attribute('aria-pressed', 'true')
-        expect(history.locator('[data-week]').last).to_have_attribute('data-week', '2026-W19')
+        slider = chart.locator('[data-weekly-range]')
+        chart.locator('[data-weekly-swipe]').evaluate("(plot)=>plot.scrollIntoView({block:'center'})")
+        self.swipe(chart.locator('[data-weekly-swipe]'), 40, 0)
+        expect(slider).to_have_value('23')
+        expect(chart.locator('[data-weekly-point="2026-W46"]')).to_have_attribute('aria-pressed', 'true')
+        self.assert_window(chart, history, 24, 31)
+        before_scroll = self.page.evaluate('scrollY')
+        self.swipe(chart.locator('[data-weekly-swipe]'), 0, -90)
+        self.page.wait_for_function('previous=>scrollY>previous', arg=before_scroll)
+        expect(slider).to_have_value('23')
+        expect(chart.locator('[data-weekly-point="2026-W46"]')).to_have_attribute('aria-pressed', 'true')
+        slider.press('ArrowLeft')
+        expect(slider).to_have_value('22')
+        self.assert_window(chart, history, 23, 30)
         chart.locator('[data-weekly-mode=tonnage]').tap()
         expect(history.locator('[data-week="2026-W42"]')).to_contain_text('≥ 6\xa0200 kg')
         issue = history.locator('[data-week="2026-W42"] details')
         issue.locator('summary').tap()
         expect(issue).to_contain_text('Brzuch')
         expect(issue).to_contain_text('brak zapisanej konwencji ciężaru')
-        chart.locator('[data-weekly-mode=progress]').tap()
-        expect(chart.locator('[data-weekly-more=more]')).to_have_count(0)
+        for mode in ('tonnagePerSet', 'sets', 'reps', 'progress', 'tonnage'):
+            chart.locator(f'[data-weekly-mode={mode}]').tap()
+            self.assert_window(chart, history, 23, 30)
+        chart.locator('[data-weekly-shift="-8"]').tap()
+        self.assert_window(chart, history, 15, 22)
+        chart.locator('[data-weekly-shift="8"]').tap()
+        self.assert_window(chart, history, 23, 30)
+        slider.press('Home')
+        self.assert_window(chart, history, 1, 8)
+        box = slider.bounding_box()
+        slider.tap(position={'x':box['width']/2, 'y':box['height']/2})
+        expect(slider).to_have_value('12')
+        self.assert_window(chart, history, 13, 20)
+        slider.press('Home')
+        self.assert_window(chart, history, 1, 8)
+        expect(chart.locator('[data-weekly-shift="-8"]')).to_be_disabled()
         expect(chart.locator('[data-weekly-point]').first.locator('small')).to_have_text('04.05')
         expect(history.locator('[data-week]').last).to_contain_text('04.05 – 10.05.2026')
-        for mode in ('tonnage', 'tonnagePerSet', 'sets', 'reps'):
-            chart.locator(f'[data-weekly-mode={mode}]').tap()
-            if mode in ('tonnage','tonnagePerSet'):
-                expect(chart.locator('svg circle')).to_have_count(9)
-            else:
-                expect(chart.locator('svg rect')).to_have_count(32)
-            expect(chart.locator('[data-weekly-point]')).to_have_count(32)
-            expect(history.locator('[data-week]')).to_have_count(32)
-        chart.locator('[data-weekly-mode=progress]').tap()
         self.capture('04-historia')
         chart.locator('[data-weekly-point="2026-W19"]').tap()
         expect(tiles.locator('strong')).to_have_text(['1\xa0600 kg', '400 kg', '4', '40'])
-        chart.locator('[data-weekly-more=collapse]').tap()
-        expect(chart.locator('[data-weekly-point]')).to_have_count(8)
-        expect(chart.locator('[data-weekly-mode=progress]')).to_have_attribute('aria-pressed', 'true')
+        chart.locator('[data-weekly-latest]').tap()
+        self.assert_window(chart, history, 25, 32)
+        expect(chart.locator('[data-weekly-latest]')).to_be_disabled()
         expect(self.page.locator('#weekly-summary-title')).to_have_text('Ostatni zakończony tydzień')
         expect(tiles.locator('strong')).to_have_text(['12\xa0800 kg', '640 kg', '20', '200'])
         expect(history).to_be_visible()
@@ -204,6 +210,78 @@ class WeeklyProgress(BrowserHarness):
         expect(history.locator('[data-week="2027-W01"]')).to_contain_text('Tydzień 36')
         expect(history.locator('[data-week="2027-W01"]')).to_contain_text('Brak treningów')
         expect(current.locator('.weekly-heading span')).to_have_text('Tydzień 37')
+
+    def assert_window(self, chart, history, first, last):
+        expect(chart.locator('[data-weekly-window-label]')).to_have_text(f'Tygodnie {first}–{last}')
+        expect(chart.locator('[data-weekly-point] span')).to_have_text(
+            [f'Tydz. {n}' for n in range(first, last+1)]
+        )
+        expect(history.locator('.weekly-history-row .weekly-detail-row:first-child span strong')).to_have_text(
+            [f'Tydzień {n}' for n in range(last, first-1, -1)]
+        )
+
+    def swipe(self, plot, dx, dy):
+        box = plot.bounding_box()
+        x, y = box['x'] + box['width']/2, box['y'] + box['height']/2
+        session = self.page.context.new_cdp_session(self.page)
+        def touch(kind, points):
+            session.send('Input.dispatchTouchEvent', {'type':kind, 'touchPoints':points})
+        try:
+            touch('touchStart', [{'x':x, 'y':y}])
+            for step in range(1, 7):
+                touch('touchMove', [{'x':x+dx*step/6, 'y':y+dy*step/6}])
+            touch('touchEnd', [])
+        finally:
+            session.detach()
+
+    def test_windows_with_4_8_9_and_52_weeks_and_switching_plans(self):
+        first = datetime.datetime(2025, 12, 15, 10, tzinfo=datetime.timezone.utc)
+        expect(self.page.locator('[data-act=start]')).to_be_visible()
+        self.page.evaluate("""async()=>{
+          const db=await PushPullDB.open(()=>{});
+          try {
+            const data=structuredClone(db.value);
+            data.sessions=[
+              {id:'demo-source',seq:1,type:'PUSH A',status:'done',date:'2025-12-15',sourceExerciseIds:['PUSH-A-1']},
+              {id:'demo-other',seq:2,type:'PUSH A',status:'done',date:'2026-12-01'}
+            ];
+            data.entries=data.sessions.map(s=>({id:s.id+'-entry',sessionId:s.id,exerciseId:'PUSH-A-1',
+              kg:'20',reps:'10',series:[{kg:'20',reps:'10'}]}));
+            await db.commit(data);
+          } finally {db.close();}
+        }""")
+        chart = self.page.locator('[data-weekly-chart]')
+        history = self.page.locator('[data-weekly-history]')
+        slider = chart.locator('[data-weekly-range]')
+        for duration in (4,8,9,52):
+            self.page.clock.set_fixed_time(first + datetime.timedelta(weeks=duration-1))
+            self.page.reload()
+            self.page.locator('[data-tab=settings]').tap()
+            self.page.locator('[data-view=weekly]').tap()
+            self.page.locator('.weekly-history > summary').tap()
+            self.assert_window(chart, history, max(1,duration-7), duration)
+            if duration<=8:
+                expect(slider).to_have_count(0)
+                expect(chart.locator('[data-weekly-shift],[data-weekly-latest]')).to_have_count(0)
+            else:
+                expect(slider).to_have_attribute('max', str(duration-8))
+                chart.locator('[data-weekly-shift="-8"]').tap()
+                self.assert_window(chart,history,max(1,duration-15),max(8,duration-8))
+                slider.press('Home')
+                self.assert_window(chart,history,1,8)
+                expect(chart.locator('[data-weekly-shift="-8"]')).to_be_disabled()
+                chart.locator('[data-weekly-shift="8"]').tap()
+                self.assert_window(chart,history,2 if duration==9 else 9,9 if duration==9 else 16)
+                if duration==52:
+                    chart.locator('[data-weekly-latest]').tap()
+                self.assert_window(chart,history,duration-7,duration)
+        chart.locator('[data-weekly-shift="-8"]').tap()
+        self.page.locator('#weeklyPlan').select_option('@unassigned')
+        expect(chart.locator('[data-weekly-window-label]')).to_have_text('Tygodnie 1–2')
+        expect(slider).to_have_count(0)
+        self.page.locator('#weeklyPlan').select_option('@source')
+        expect(chart.locator('[data-weekly-window-label]')).to_have_text('Tygodnie 45–52')
+        expect(slider).to_have_value('44')
 
     def capture(self, name):
         destination = os.environ.get('PUSHPULL_WEEKLY_SCREENSHOTS')

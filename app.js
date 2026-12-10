@@ -28,7 +28,7 @@ let recoveryError=database.error;
 let data=database.value||fresh();
 const [journal,v2,rich,performanceAPI,planImport,overview]=await startupModules;
 let journalAPI=data.trainingJournal?journal:null;
-let dataView='data',selectedPlanId=null,weeklyPlanId=null,weeklyWeek=null,weeklyMetric='progress',weeklyLimit=8,weeklyReport=null,planCandidate=null,planError='';
+let dataView='data',selectedPlanId=null,weeklyPlanId=null,weeklyWeek=null,weeklyMetric='progress',weeklyStart=null,weeklyReport=null,planCandidate=null,planError='';
 let switchPlans=false,switchPlanId=null;
 const exercisePlanFilters=new Map();
 let overviewRevision=null,overviewCatalog=null;
@@ -497,7 +497,7 @@ function weeklyPlot(weeks){
  const selection=weeks.find(w=>w.id===weeklyWeek);
  return `<div class="weekly-plot">
   <div class="weekly-axis" aria-hidden="true">${ticks.map(value=>`<span style="top:${y(value)}px">${axisLabel(value)}</span>`).join('')}</div>
-  <div class="weekly-scroll" data-weekly-scroll><div class="weekly-track" style="--weeks:${weeks.length}">
+  <div class="weekly-swipe" data-weekly-swipe><div class="weekly-track" style="--weeks:${weeks.length}">
    <svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-hidden="true">
     ${ticks.map(value=>`<line class="${value===0&&!line?'weekly-zero':'weekly-grid'}" x2="${width}" y1="${y(value)}" y2="${y(value)}"/>`).join('')}${marks}
    </svg>
@@ -506,12 +506,24 @@ function weeklyPlot(weeks){
  </div>`;
 }
 
+const weeklyWindowSize=8;
+const weeklyLastStart=()=>Math.max(0,weeklyReport.rows.length-weeklyWindowSize);
+const weeklyWindowStart=()=>Math.min(weeklyStart??weeklyLastStart(),weeklyLastStart());
+const weeklyWindowLabel=weeks=>weeks.length===1?weekLabel(weeks[0]):`Tygodnie ${weeks[0].number}–${weeks.at(-1).number}`;
+
 function weeklyChart(weeks){
- return `<div class="weekly-switch" role="group" aria-label="Wskaźnik wykresu">${Object.entries(weeklyModes).map(([id,label])=>`<button class="btn" type="button" data-weekly-mode="${id}" aria-pressed="${id===weeklyMetric}">${label}</button>`).join('')}</div>
- ${weeklyPlot(weeks)}
- <div class="weekly-detail" data-weekly-detail role="status">${weeklyChartDetail(weeks.find(w=>w.id===weeklyWeek))}</div>
- ${weeklyReport.rows.length>weeks.length?`<button class="btn weekly-more" type="button" data-weekly-more="more">Pokaż kolejne 8 tygodni <span aria-hidden="true">↓</span></button>`:''}
- ${weeks.length>8?`<button class="btn weekly-more" type="button" data-weekly-more="collapse">Zwiń do 8 tygodni <span aria-hidden="true">↑</span></button>`:''}`;
+ const start=weeklyWindowStart(),end=weeklyLastStart(),label=weeklyWindowLabel(weeks);
+ return `<div class="weekly-switch" role="group" aria-label="Wskaźnik wykresu">${Object.entries(weeklyModes).map(([id,name])=>`<button class="btn" type="button" data-weekly-mode="${id}" aria-pressed="${id===weeklyMetric}">${name}</button>`).join('')}</div>
+ <div data-weekly-plot>${weeklyPlot(weeks)}</div>
+ <div class="weekly-window">
+  <span data-weekly-window-label>${label}</span>
+  ${end>0?`<div class="weekly-window-controls" role="group" aria-label="Przesuwanie historii">
+   <button class="btn" type="button" data-weekly-shift="-8" aria-label="Osiem tygodni wstecz" ${start===0?'disabled':''}>←</button>
+   <input type="range" min="0" max="${end}" step="1" value="${start}" aria-label="Zakres tygodni" aria-valuetext="${label}" data-weekly-range>
+   <button class="btn" type="button" data-weekly-shift="8" aria-label="Osiem tygodni naprzód" ${start===end?'disabled':''}>→</button>
+  </div><button class="btn weekly-latest" type="button" data-weekly-latest ${start===end?'disabled':''}>Najnowsze tygodnie</button>`:''}
+ </div>
+ <div class="weekly-detail" data-weekly-detail role="status">${weeklyChartDetail(weeks.find(w=>w.id===weeklyWeek))}</div>`;
 }
 
 function weeklyHistory(weeks){
@@ -529,9 +541,85 @@ function weeklyHistory(weeks){
 }
 
 function visibleWeeks(){
- const weeks=weeklyReport.rows.slice(-weeklyLimit);
- if(!weeks.some(w=>w.id===weeklyWeek))weeklyWeek=(weeks.at(-2)??weeks.at(-1))?.id??null;
+ const start=weeklyWindowStart(),weeks=weeklyReport.rows.slice(start,start+weeklyWindowSize);
+ if(!weeks.some(w=>w.id===weeklyWeek)){
+  const newest=weeks.at(-1);
+  weeklyWeek=(newest?.inProgress?weeks.at(-2)??newest:newest)?.id??null;
+ }
  return weeks;
+}
+
+function refreshWeeklyWindow(){
+ const weeks=visibleWeeks(),week=weeks.find(w=>w.id===weeklyWeek);
+ $('[data-weekly-plot]').innerHTML=weeklyPlot(weeks);
+ $('[data-weekly-detail]').innerHTML=weeklyChartDetail(week);
+ $('[data-weekly-history]').innerHTML=weeklyHistory(weeks);
+ $('[data-weekly-summary]').innerHTML=weeklySummary(week);
+ const label=weeklyWindowLabel(weeks),start=weeklyWindowStart(),end=weeklyLastStart();
+ $('[data-weekly-window-label]').textContent=label;
+ const slider=$('[data-weekly-range]');
+ if(slider){
+  slider.value=start;
+  slider.setAttribute('aria-valuetext',label);
+  $('[data-weekly-shift="-8"]').disabled=start===0;
+  $('[data-weekly-shift="8"]').disabled=start===end;
+  $('[data-weekly-latest]').disabled=start===end;
+ }
+}
+
+function moveWeeklyWindow(target){
+ const end=weeklyLastStart(),start=Math.min(end,Math.max(0,target));
+ if(start===weeklyWindowStart())return;
+ weeklyStart=start===end?null:start;
+ refreshWeeklyWindow();
+}
+
+function bindWeeklyControls(root){
+ let contact=null,suppressClick=false;
+ root.addEventListener('pointerdown',event=>{
+  const plot=event.target.closest('[data-weekly-swipe]');
+  if(!plot||!event.isPrimary)return;
+  suppressClick=false;
+  if(event.pointerType==='touch'||event.pointerType==='pen'){
+   contact={id:event.pointerId,x:event.clientX,y:event.clientY,width:plot.clientWidth,plot};
+  }
+ });
+ root.addEventListener('pointercancel',event=>{
+  if(contact?.id===event.pointerId)contact=null;
+ });
+ root.addEventListener('pointerup',event=>{
+  if(contact?.id!==event.pointerId)return;
+  const {x,y,width,plot}=contact;
+  contact=null;
+  if(!plot.isConnected)return;
+  const dx=event.clientX-x,dy=event.clientY-y;
+  if(Math.abs(dx)<28||Math.abs(dx)<Math.abs(dy)*1.3)return;
+  suppressClick=true;
+  const weeks=Math.max(1,Math.round(Math.abs(dx)/(width/weeklyWindowSize)));
+  moveWeeklyWindow(weeklyWindowStart()-Math.sign(dx)*weeks);
+ });
+ root.addEventListener('input',event=>{
+  if(event.target.matches('[data-weekly-range]'))moveWeeklyWindow(event.target.valueAsNumber);
+ });
+ root.addEventListener('click',event=>{
+  const mode=event.target.closest('[data-weekly-mode]'),point=event.target.closest('[data-weekly-point]');
+  const arrow=event.target.closest('[data-weekly-shift]'),latest=event.target.closest('[data-weekly-latest]');
+  if(point){
+   if(suppressClick&&event.detail!==0){suppressClick=false;return;}
+   weeklyWeek=point.dataset.weeklyPoint;
+   const week=visibleWeeks().find(w=>w.id===weeklyWeek);
+   for(const button of $('[data-weekly-plot]').querySelectorAll('[data-weekly-point]'))button.setAttribute('aria-pressed',String(button===point));
+   $('[data-weekly-detail]').innerHTML=weeklyChartDetail(week);
+   $('[data-weekly-summary]').innerHTML=weeklySummary(week);
+  }else if(mode){
+   weeklyMetric=mode.dataset.weeklyMode;
+   for(const button of $('[data-weekly-chart]').querySelectorAll('[data-weekly-mode]'))button.setAttribute('aria-pressed',String(button===mode));
+   refreshWeeklyWindow();
+  }else if(arrow||latest){
+   moveWeeklyWindow(latest?weeklyLastStart():weeklyWindowStart()+Number(arrow.dataset.weeklyShift));
+   if((arrow??latest).disabled)$('[data-weekly-range]')?.focus({preventScroll:true});
+  }
+ });
 }
 
 function weeklySummary(week){
@@ -766,34 +854,10 @@ function importedPlanPanel(){
 on('click',e=>{
  if(e.target.closest('[data-load-backups]'))render();
  const view=e.target.closest('[data-view]'),plan=e.target.closest('[data-select-plan]');
- if(view){switchPlans=false;switchPlanId=null;dataView=view.dataset.view;if(dataView==='weekly'){weeklyPlanId=null;weeklyWeek=null;weeklyMetric='progress';weeklyLimit=8;}render();}
+ if(view){switchPlans=false;switchPlanId=null;dataView=view.dataset.view;if(dataView==='weekly'){weeklyPlanId=null;weeklyWeek=null;weeklyMetric='progress';weeklyStart=null;}render();}
  if(plan){selectedPlanId=plan.dataset.selectPlan;render();}
 });
-on('click',e=>{
- const mode=e.target.closest('[data-weekly-mode]'),more=e.target.closest('[data-weekly-more]'),point=e.target.closest('[data-weekly-point]');
- if(point){
-  weeklyWeek=point.dataset.weeklyPoint;
-  const week=visibleWeeks().find(w=>w.id===weeklyWeek);
-  for(const button of $('[data-weekly-chart]').querySelectorAll('[data-weekly-point]'))button.setAttribute('aria-pressed',String(button===point));
-  $('[data-weekly-detail]').innerHTML=weeklyChartDetail(week);
-  $('[data-weekly-summary]').innerHTML=weeklySummary(week);
-  return;
- }
- if(!mode&&!more)return;
- const chart=$('[data-weekly-chart]');
- const oldScroll=chart.querySelector('[data-weekly-scroll]'),distanceFromEnd=oldScroll?oldScroll.scrollWidth-oldScroll.clientWidth-oldScroll.scrollLeft:0;
- if(mode)weeklyMetric=mode.dataset.weeklyMode;
- if(more)weeklyLimit=more.dataset.weeklyMore==='collapse'?8:weeklyLimit+8;
- const formerWeek=weeklyWeek,weeks=visibleWeeks();
- chart.innerHTML=weeklyChart(weeks);
- $('[data-weekly-history]').innerHTML=weeklyHistory(weeks);
- if(formerWeek!==weeklyWeek)$('[data-weekly-summary]').innerHTML=weeklySummary(weeks.find(w=>w.id===weeklyWeek));
- const scroll=chart.querySelector('[data-weekly-scroll]');
- if(scroll)scroll.scrollLeft=scroll.scrollWidth-scroll.clientWidth-distanceFromEnd;
- const focus=mode?chart.querySelector(`[data-weekly-mode="${weeklyMetric}"]`):
-  chart.querySelector(`[data-weekly-more="${more.dataset.weeklyMore}"]`)??chart.querySelector('[data-weekly-more]')??chart.querySelector('[data-weekly-mode][aria-pressed="true"]');
- focus?.focus({preventScroll:true});
-});
+bindWeeklyControls($('#app'));
 function refreshWeeklyDate(){
  if(tab==='settings'&&dataView==='weekly'&&weeklyReport?.to!==overview.warsawDate()){
   const historyOpen=$('.weekly-history')?.open;
@@ -804,7 +868,7 @@ function refreshWeeklyDate(){
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshWeeklyDate();});
 setInterval(refreshWeeklyDate,30000);
 on('click',e=>{if(e.target.closest('[data-plan-switch]')){switchPlans=true;switchPlanId=null;render();}if(e.target.closest('[data-switch-cancel]')){switchPlans=false;switchPlanId=null;render();}if(e.target.closest('[data-switch-preview]')&&switchPlanId){selectedPlanId=switchPlanId;render();document.querySelector('[data-selected-plan]').scrollIntoView({block:'start'});}});
-on('change',e=>{if(e.target.id==='switchPlanId'){switchPlanId=e.target.value||null;render();}if(e.target.id==='importedPlanId'){selectedPlanId=e.target.value;render();}if(e.target.id==='weeklyPlan'){weeklyPlanId=e.target.value;weeklyWeek=null;render();$('#weeklyPlan')?.focus({preventScroll:true});}if(e.target.matches('[data-exercise-plan]')){exercisePlanFilters.set(e.target.dataset.exercisePlan,e.target.value);render();}});
+on('change',e=>{if(e.target.id==='switchPlanId'){switchPlanId=e.target.value||null;render();}if(e.target.id==='importedPlanId'){selectedPlanId=e.target.value;render();}if(e.target.id==='weeklyPlan'){weeklyPlanId=e.target.value;weeklyWeek=null;weeklyStart=null;render();$('#weeklyPlan')?.focus({preventScroll:true});}if(e.target.matches('[data-exercise-plan]')){exercisePlanFilters.set(e.target.dataset.exercisePlan,e.target.value);render();}});
 async function commitPlan(next){await database.commit(next,{backupBefore:true});data=database.value;journalAPI=journal;}
 on('change',async e=>{if(e.target.id!=='planFile')return;planCandidate=null;planError='';const file=e.target.files[0];if(!file)return;try{const p=planImport.parsePlan(await file.text());planImport.previewPlan(data,p);planCandidate=p;}catch(error){planError=error.message;}render();});
 on('click',async e=>{
@@ -879,7 +943,7 @@ function render(clickedHeader){
  const shift=headerViewportTop(replacement)-top;
  if(Math.abs(shift)>0.5)window.scrollBy({top:shift,behavior:'instant'});
 }
-function renderApp(activeWorkout){if(canonicalLocked)return;if(canonicalLocalBlocked()){canonicalLocked=true;canonicalGate.showCanonicalPending();return;}resultWidthObserver.disconnect();let app=$('#app');const drawer=app.querySelector('[data-backup-advanced]');if(drawer)backupAdvancedOpen=drawer.open;const google=app.querySelector('[data-data-section="google"]');if(google)googleOpen=google.open;const googleAdvanced=app.querySelector('[data-data-section="google-advanced"]');if(googleAdvanced)googleAdvancedOpen=googleAdvanced.open;const undo=app.querySelector('[data-data-section="undo"]');if(undo)undoOpen=undo.open;const technical=app.querySelector('[data-technical]');if(technical)technicalOpen=technical.open;if(recoveryError){app.innerHTML=recovery();paintPwa();return}app.innerHTML=`<main class="app" ${activeWorkout?`data-active-workout="${esc(activeWorkout)}"`:''}>${tab==='training'?main():tab==='calendar'?(historicalId?historical():calendar()):settings()}</main><p class="hint" role="status" data-drive-global ${tab==='settings'?'hidden':''}>${esc(driveStatusText())}</p><nav class="bottom"><div class="inner"><button class="btn ${tab==='training'?'active':''}" data-tab="training"><svg class="nav-icon" data-nav-icon="training" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M3 8l5-5m8 18 5-5M1 6l5-5m12 22 5-5M4 11l7-7m2 16 7-7"/></svg><span>Trening</span></button><button class="btn ${tab==='calendar'?'active':''}" data-tab="calendar"><svg class="nav-icon" data-nav-icon="calendar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 11h18m-13 4h2m4 0h2m-8 3h2"/></svg><span>Kalendarz</span></button><button class="btn ${tab==='settings'?'active':''}" data-tab="settings"><svg class="nav-icon" data-nav-icon="settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 4 18 4 18 0V5M3 12c0 4 18 4 18 0"/></svg><span>Dane</span></button></div></nav>`;paintPwa();paintFullAudit();paintDrive();const weeklyScroll=app.querySelector('[data-weekly-scroll]');if(weeklyScroll)weeklyScroll.scrollLeft=weeklyScroll.scrollWidth;document.querySelectorAll('[data-adaptive-result]').forEach(el=>resultWidthObserver.observe(el))}
+function renderApp(activeWorkout){if(canonicalLocked)return;if(canonicalLocalBlocked()){canonicalLocked=true;canonicalGate.showCanonicalPending();return;}resultWidthObserver.disconnect();let app=$('#app');const drawer=app.querySelector('[data-backup-advanced]');if(drawer)backupAdvancedOpen=drawer.open;const google=app.querySelector('[data-data-section="google"]');if(google)googleOpen=google.open;const googleAdvanced=app.querySelector('[data-data-section="google-advanced"]');if(googleAdvanced)googleAdvancedOpen=googleAdvanced.open;const undo=app.querySelector('[data-data-section="undo"]');if(undo)undoOpen=undo.open;const technical=app.querySelector('[data-technical]');if(technical)technicalOpen=technical.open;if(recoveryError){app.innerHTML=recovery();paintPwa();return}app.innerHTML=`<main class="app" ${activeWorkout?`data-active-workout="${esc(activeWorkout)}"`:''}>${tab==='training'?main():tab==='calendar'?(historicalId?historical():calendar()):settings()}</main><p class="hint" role="status" data-drive-global ${tab==='settings'?'hidden':''}>${esc(driveStatusText())}</p><nav class="bottom"><div class="inner"><button class="btn ${tab==='training'?'active':''}" data-tab="training"><svg class="nav-icon" data-nav-icon="training" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M3 8l5-5m8 18 5-5M1 6l5-5m12 22 5-5M4 11l7-7m2 16 7-7"/></svg><span>Trening</span></button><button class="btn ${tab==='calendar'?'active':''}" data-tab="calendar"><svg class="nav-icon" data-nav-icon="calendar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 11h18m-13 4h2m4 0h2m-8 3h2"/></svg><span>Kalendarz</span></button><button class="btn ${tab==='settings'?'active':''}" data-tab="settings"><svg class="nav-icon" data-nav-icon="settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 4 18 4 18 0V5M3 12c0 4 18 4 18 0"/></svg><span>Dane</span></button></div></nav>`;paintPwa();paintFullAudit();paintDrive();document.querySelectorAll('[data-adaptive-result]').forEach(el=>resultWidthObserver.observe(el))}
 let finishing=null;
 const finishRecords=sid=>savedDrafts.records.filter(r=>r.sessionId===sid);
 const finishTokens=rows=>JSON.stringify(rows.map(r=>[r.id,r.token,r.sequence]).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))));
