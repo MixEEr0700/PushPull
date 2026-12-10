@@ -788,6 +788,7 @@ class PWADeployment(unittest.TestCase):
         self.assertTrue(self.page.evaluate('document.documentElement.scrollWidth<=innerWidth'))
 
     def test_issue30_update_preserves_active_plan_drafts_snapshots_and_offline_statistics(self):
+        self.page.clock.set_fixed_time(datetime(2026,10,26,10,tzinfo=timezone.utc))
         source=self.path/'issue30-old-source'
         old_release=self.path/'issue30-old';build_historical('133bbd7',source,old_release)
         current_release=self.controller['directory'];self.controller['directory']=old_release
