@@ -17,7 +17,7 @@ class LazyData(BrowserHarness):
             self.assertTrue(self.page.evaluate('__fastDB.archivesDeferred&&__fastDB.historyDeferred'))
             self.assertEqual(self.page.evaluate('__reads.length'),0)
             self.page.locator('[data-tab=training]').click()
-        for view,title in (('plans','Plany treningowe'),('weekly','Statystyki ogólne')):
+        for view,title in (('plans','Plany treningowe'),('weekly','Statystyki tygodniowe')):
             self.context.set_offline(False)  # Instrumented app route is not a hash-matched SW artifact.
             self.page.reload();expect(self.page.locator('[data-act=finish]')).to_be_visible()
             self.context.set_offline(True)

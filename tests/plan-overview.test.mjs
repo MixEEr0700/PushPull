@@ -154,3 +154,70 @@ test('V2 A + C statistics continue across a six-month V3 period; plots keep date
  // An actual switch also separates nearby periods, with no empty ISO week.
  d.sessions.at(-1).date='2026-01-08';const last=d.trainingJournal.sessionSnapshots.find(s=>s.sessionId===es.at(-1).sessionId);last.startedAt='2026-07-06T10:00:00.000Z';assert.equal(exerciseTimeline(d,es)[2].split,true);
 });
+
+test('weekly external load respects both, L/P, drops, back-offs and an explicit historical convention',async()=>{
+ const d=fresh();activate(d,'2026-11-18T10:00:00.000Z');
+ const first=await session(d,'PULL B','2026-11-23',['PULL-B-3']);
+ const entry=d.entries.at(-1),p=entry.performance;
+ // Two sets with both sides at 20 kg × 8. The projected rows are a second
+ // representation of the same execution and must never be added again.
+ p.rows=p.rows.filter(r=>r.side==='left').map(r=>({...r,side:'both'}));
+ recordEntry(d,entry);
+ const second=await session(d,'PUSH A','2026-11-25',['PUSH-A-5','PUSH-A-3']);
+ const drop=d.entries.at(-2),backoff=d.entries.at(-1);
+ drop.performance.loadConvention.basis='bodyweight-extra';
+ drop.performance.conventionExplicit=true;
+ for(const row of drop.performance.rows){row.segments[0].kg='20';row.segments[1].kg='10';}
+ recordEntry(d,drop);
+ backoff.performance.rows.at(-1).segments[0].kg='10';
+ recordEntry(d,backoff);
+ const third=await session(d,'PUSH A','2026-12-01',['PUSH-A-8']);
+ const unknown=d.entries.at(-1);
+ const historical='Nazwa zachowana w treningu';
+ d.trainingJournal.sessionSnapshots.find(s=>s.sessionId===third.id).model.positions.find(p=>p.id===unknown.journalPositionId).label=historical;
+ unknown.performance.conventionExplicit=true;
+ const before=structuredClone(d);
+ const {rows:[complete,incomplete,current]}=weeklyStats(d,PLAN_ID,{today:'2026-12-10'});
+
+ // Hand calculation: 2 × 2 × 20 × 8 + 3 × (20 + 10) × 8
+ // + (20 + 20 + 10) × 8. Reps are the recorded reps, including both drop segments.
+ assert.deepEqual([complete.tonnage,complete.sets,complete.reps,complete.workouts],[1760,8,88,2]);
+ assert.equal(complete.tonnagePerSet,220);
+ assert.equal(complete.additionalLoadTonnage,720);
+ assert.equal(entryTotals(d,drop).tonnage,null,'the exercise chart retains its original load semantics');
+ assert.deepEqual(incomplete.issues,[{date:third.date,exercise:historical,reason:'convention'}]);
+ assert.deepEqual([incomplete.sets,incomplete.reps],[1,8]);
+ assert.equal(incomplete.delta.tonnage,null);
+ assert.equal(incomplete.delta.tonnagePerSet,null);
+ assert.equal(incomplete.delta.sets.percent,-87.5);
+ assert.equal(current.inProgress,true);
+ assert.equal(current.delta.tonnage,null);
+ assert.deepEqual(d,before);
+ assert.equal(first.status,'done');assert.equal(second.status,'done');
+});
+
+test('weekly percentages follow adjacent weeks across ISO years, including pauses and zero bases',()=>{
+ const d={sessions:[],entries:[]};
+ function add(id,date,kg,n,status='done'){
+  d.sessions.push({id,date,status,type:'PUSH A'});
+  d.entries.push({sessionId:id,exerciseId:'PUSH-A-1',series:Array.from({length:n},()=>({kg,reps:10}))});
+ }
+ add('start','2020-12-29',10,2);
+ add('more1','2021-01-04',10,2);add('more2','2021-01-05',20,1);
+ add('equal','2021-01-11',10,4);
+ add('restart','2021-01-26',10,1);
+ add('active','2021-01-27',900,10,'active');add('future','2021-01-29',900,10);
+ const {rows}=weeklyStats(d,UNASSIGNED,{today:'2021-01-28'});
+ assert.deepEqual(rows.map(w=>[w.id,w.tonnage,w.tonnagePerSet,w.delta.tonnage?.percent??null]),[
+  ['2020-W53',200,100,null],['2021-W01',400,400/3,100],['2021-W02',400,100,0],
+  ['2021-W03',0,null,-100],['2021-W04',100,100,null]
+ ]);
+ assert.equal(rows[1].workouts,2);
+ assert.equal(rows.at(-1).workouts,1);
+ assert.equal(rows.at(-1).inProgress,true);
+ const settled=weeklyStats(d,UNASSIGNED,{today:'2021-02-01'}).rows;
+ assert.equal(settled[4].delta.tonnage.percent,null,'a completed zero week supplies no denominator');
+ assert.equal(settled[4].delta.tonnagePerSet,null,'the missing per-set value is not a zero observation');
+ const empty=weeklyStats({sessions:[],entries:[]},UNASSIGNED,{today:'2021-02-01'});
+ assert.deepEqual(empty.rows.map(w=>w.id),['2021-W05']);
+});
