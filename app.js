@@ -382,7 +382,7 @@ function planScreen(){
  return `<button class="btn" data-view="data">‹ Dane</button><h1>Plany treningowe</h1><div class="card"><h2>Aktualny plan</h2>${row(active)}<button class="btn" data-plan-switch>Zmień plan</button>${picker}</div>${[['Poprzednie plany',all.filter(p=>!p.current&&(p.status==='previous'||p.kind==='unassigned'))],['Zapisane / dostępne plany',all.filter(p=>!p.current&&p.status!=='previous'&&p.kind!=='unassigned')]].map(([title,ps])=>ps.length?`<div class="card"><h2>${title}</h2>${ps.map(row).join('')}</div>`:'').join('')}<div class="card stack"><label>Wersja do podglądu<select id="importedPlanId">${all.map(p=>`<option value="${esc(p.id)}" ${p.id===selected.id?'selected':''}>${esc(p.label)}${p.current?' · Aktualny plan':''}</option>`).join('')}</select></label><div data-selected-plan><h3>${esc(selected.label)}</h3>${planDetails(selected)}</div>${selected.current?'<p class="hint" data-current-plan>Ten plan jest aktywny. Sam podgląd nie zapisuje danych; notatkę zatwierdź osobno.</p>':selected.canActivate?'<button class="btn primary" data-plan-activate>Aktywuj dla przyszłych treningów</button>':''}${data.trainingJournal?.importedPlans?.some(p=>p.planVersion.id===selected.id)?'<button class="btn" data-plan-export>Eksportuj plik planu</button>':''}</div>${importedPlanPanel()}`;
 }
 const weeklyTiles=[['tonnage','Tonaż tygodniowy','kg'],['tonnagePerSet','Tonaż na serię','kg'],['sets','Liczba serii',''],['reps','Liczba powtórzeń','']];
-const weeklyModes={tonnage:'Tonaż',progress:'Progres %',tonnagePerSet:'Na serię'};
+const weeklyModes={tonnage:'Tonaż',progress:'Progres %',tonnagePerSet:'Na serię',sets:'Serie',reps:'Powtórzenia'};
 const weeklyNumber=new Intl.NumberFormat('pl-PL',{maximumFractionDigits:1,useGrouping:'always'});
 const weeklyPercent=new Intl.NumberFormat('pl-PL',{style:'percent',maximumFractionDigits:1,signDisplay:'exceptZero'});
 const weeklyDate=value=>value.slice(5).split('-').reverse().join('.');
@@ -390,14 +390,19 @@ const weeklyDates=week=>{
  const fromYear=week.from.slice(0,4),toYear=week.to.slice(0,4);
  return weeklyDate(week.from)+(fromYear===toYear?'':'.'+fromYear)+' – '+weeklyDate(week.to)+'.'+toYear;
 };
-const weekLabel=week=>'Tydzień '+week.number;
+const weekLabel=week=>week.number===null?'Bieżący tydzień':'Tydzień '+week.number;
 const weekPercent=value=>weeklyPercent.format(value/100).replace('-','−');
 const weekTone=value=>value>0?'up':value<0?'down':'neutral';
 const weekValue=(week,key,unit='')=>week?.[key]==null?'—':(week.missing[key]?'≥ ':'')+weeklyNumber.format(week[key])+(unit?' '+unit:'');
 const weeklyPlural=new Intl.PluralRules('pl-PL');
 const weeklyCountLabels={sets:{one:'seria',few:'serie',many:'serii'},workouts:{one:'trening',few:'treningi',many:'treningów'}};
 const weekCount=(week,key)=>weekValue(week,key)+' '+weeklyCountLabels[key][weeklyPlural.select(week[key])];
-const weekDelta=(week,key)=>week?.delta[key]?.percent??null;
+const weekDelta=(week,key)=>(week?.inProgress?week.provisionalDelta:week?.delta)?.[key]?.percent??null;
+const chartKey=()=>weeklyMetric==='progress'?'tonnage':weeklyMetric;
+const chartUnit=()=>chartKey()==='tonnage'||chartKey()==='tonnagePerSet'?'kg':'';
+const isWeeklyLine=()=>weeklyMetric==='tonnage'||weeklyMetric==='tonnagePerSet';
+const weekChartTone=(week,change)=>week.inProgress?'ongoing':weekTone(change);
+const weekChangeText=(week,change)=>weekDeltaLabel(change)+(week.inProgress&&change!==null?' (tymczasowo)':'');
 const weekDeltaLabel=value=>value===null?'—':weekPercent(value);
 const weeklyReasons={
  'no-results':'brak zapisanych wyników treningu',
@@ -428,51 +433,75 @@ function weeklyCurrent(week,previous){
 }
 
 function weeklyChartMetric(week){
- if(weeklyMetric==='progress')return weekDelta(week,'tonnage');
- if(!week.workouts||week.missing[weeklyMetric])return null;
- return week[weeklyMetric];
+ const key=chartKey();
+ if(weeklyMetric==='progress')return weekDelta(week,key);
+ if(week.missing[key]||isWeeklyLine()&&!week.workouts&&!week.inProgress)return null;
+ return week[key];
+}
+
+function weeklyChartValue(week){
+ return weeklyMetric==='progress'?weekChangeText(week,weekDelta(week,'tonnage')):weekValue(week,chartKey(),chartUnit());
 }
 
 function weeklyChartDetail(week){
- if(!week)return '<p class="hint">Brak zakończonych tygodni w historii.</p>';
- const key=weeklyMetric==='progress'?'tonnage':weeklyMetric,percentage=weekDelta(week,key);
- const value=weeklyMetric==='progress'?weekDeltaLabel(percentage):weekValue(week,key,'kg');
- let status=week.missing[key]?'Brak pełnych danych':!week.workouts?'Brak treningów':'';
- if(percentage===null&&!status)status=weeklyMetric==='progress'?'Brak porównania z poprzednim tygodniem':'';
- return `<div class="weekly-detail-row"><span><strong>${weekLabel(week)}</strong> · ${weeklyDates(week)}</span><strong class="weekly-${weekTone(percentage)}">${value}</strong></div>
- <div class="weekly-detail-row"><span>${weekCount(week,'workouts')} · ${weekCount(week,'sets')}</span><span>${status||(weeklyMetric==='progress'?'Względem poprzedniego tygodnia':weekDeltaLabel(percentage))}</span></div>`;
+ if(!week)return '<p class="hint">Brak treningów w historii.</p>';
+ const key=chartKey(),change=weekDelta(week,key),progress=weeklyMetric==='progress';
+ const status=week.missing[key]?'Brak pełnych danych':!week.workouts?'Brak treningów':'';
+ const comparison=change===null?'Brak porównania z poprzednim tygodniem':
+  progress?'Względem poprzedniego tygodnia':weekChangeText(week,change);
+ return `<div class="weekly-detail-row"><span><strong>${weekLabel(week)}</strong> · ${weeklyDates(week)}</span><strong class="weekly-${weekChartTone(week,change)}">${weeklyChartValue(week)}</strong></div>
+ <div class="weekly-detail-row"><span>${status||weekCount(week,'workouts')+' · '+weekCount(week,'sets')}${week.inProgress?' · W trakcie':''}</span><span>${comparison}</span></div>`;
+}
+
+function weeklyScale(values,line){
+ let low=Infinity,high=-Infinity;
+ for(const value of values){if(value===null)continue;low=Math.min(low,value);high=Math.max(high,value);}
+ if(low===Infinity){low=0;high=1;}
+ if(line){
+  const padding=(high-low||Math.max(1,high*.02))*.15;
+  low=Math.max(0,low-padding);
+  high+=padding;
+ }else{
+  low=Math.min(0,low);
+  high=Math.max(0,high);
+  if(low===high)high=1;
+ }
+ const interval=(high-low)/5, magnitude=10**Math.floor(Math.log10(interval));
+ const step=Math.max(weeklyMetric==='sets'||weeklyMetric==='reps'?1:0,magnitude*([1,2,5,10].find(factor=>factor*magnitude>=interval)??10));
+ const first=Math.floor(low/step),last=Math.ceil(high/step);
+ return Array.from({length:last-first+1},(_,i)=>Number(((first+i)*step).toPrecision(12)));
 }
 
 function weeklyPlot(weeks){
  if(!weeks.length)return '';
- const progress=weeklyMetric==='progress', values=weeks.map(weeklyChartMetric);
- let min=0,max=0;
- for(const value of values){if(value===null)continue;min=Math.min(min,value);max=Math.max(max,value);}
- if(progress){if(min===0&&max===0){min=-5;max=5;}}else max=Math.max(1,max);
+ const progress=weeklyMetric==='progress',line=isWeeklyLine(),values=weeks.map(weeklyChartMetric);
+ const ticks=weeklyScale(values,line),min=ticks[0],max=ticks.at(-1);
  const height=150,top=10,bottom=136,slot=40,width=slot*weeks.length;
- const y=value=>bottom-(value-min)/(max-min)*(bottom-top),zero=y(0);
+ const y=value=>bottom-(value-min)/(max-min)*(bottom-top);
  const x=i=>(i+0.5)*slot;
- const compact=new Intl.NumberFormat('pl-PL',{notation:'compact',maximumFractionDigits:1});
- const axisLabel=value=>(Math.abs(value)>=100000?compact:weeklyNumber).format(value)+(progress?'%':'');
- const ticks=[max,...(min<0&&max>0?[0]:[]),min];
+ const axisNumber=new Intl.NumberFormat('pl-PL',{maximumFractionDigits:Math.min(8,Math.max(1,-Math.floor(Math.log10(ticks[1]-min)))),useGrouping:'always'});
+ const axisLabel=value=>axisNumber.format(value)+(progress?'%':'');
  const marks=values.map((value,i)=>{
-  const week=weeks[i],change=weekDelta(week,progress?'tonnage':weeklyMetric),tone=weekTone(change);
+  const week=weeks[i],key=chartKey(),tone=weekChartTone(week,weekDelta(week,key));
   if(value===null){
-   if(week.missing[progress?'tonnage':weeklyMetric])return `<path class="weekly-gap" d="M${x(i)-3} ${bottom-2}l6 -6m-6 0l6 6"/>`;
+   if(week.missing[key])return `<path class="weekly-gap" d="M${x(i)-3} ${bottom-2}l6 -6m-6 0l6 6"/>`;
    return '';
   }
-  if(progress)return `<rect class="weekly-${tone}" x="${x(i)-9}" y="${Math.min(y(value),zero)-(value===0?2:0)}" width="18" height="${Math.max(3,Math.abs(y(value)-zero))}" rx="2"/>`;
+  if(!line){
+   const zero=y(0),barHeight=Math.max(3,Math.abs(y(value)-zero));
+   return `<rect class="weekly-${tone}" x="${x(i)-9}" y="${value<0?zero:zero-barHeight}" width="18" height="${barHeight}" rx="2"/>`;
+  }
   const previous=values[i-1];
-  return `${previous!=null?`<line class="weekly-line" x1="${x(i-1)}" x2="${x(i)}" y1="${y(previous)}" y2="${y(value)}"/>`:''}<circle class="weekly-${tone}" cx="${x(i)}" cy="${y(value)}" r="4.5"/>`;
+  return `${previous!=null?`<line class="weekly-line${week.inProgress?' weekly-line-ongoing':''}" x1="${x(i-1)}" x2="${x(i)}" y1="${y(previous)}" y2="${y(value)}"/>`:''}<circle class="weekly-${tone}" cx="${x(i)}" cy="${y(value)}" r="4.5"/>`;
  }).join('');
  const selection=weeks.find(w=>w.id===weeklyWeek);
  return `<div class="weekly-plot">
   <div class="weekly-axis" aria-hidden="true">${ticks.map(value=>`<span style="top:${y(value)}px">${axisLabel(value)}</span>`).join('')}</div>
   <div class="weekly-scroll" data-weekly-scroll><div class="weekly-track" style="--weeks:${weeks.length}">
    <svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-hidden="true">
-    ${ticks.map(value=>`<line class="${value===0?'weekly-zero':'weekly-grid'}" x2="${width}" y1="${y(value)}" y2="${y(value)}"/>`).join('')}${marks}
+    ${ticks.map(value=>`<line class="${value===0&&!line?'weekly-zero':'weekly-grid'}" x2="${width}" y1="${y(value)}" y2="${y(value)}"/>`).join('')}${marks}
    </svg>
-   <div class="weekly-week-buttons">${weeks.map(w=>`<button type="button" class="weekly-week-button" data-weekly-point="${w.id}" aria-pressed="${w===selection}" aria-label="${weekLabel(w)}, ${weeklyDates(w)}, ${weeklyMetric==='progress'?weekDeltaLabel(weeklyChartMetric(w)):weekValue(w,weeklyMetric,'kg')}"><span>Tydz. ${w.number}</span><small>${weeklyDate(w.from)}</small></button>`).join('')}</div>
+   <div class="weekly-week-buttons">${weeks.map(w=>`<button type="button" class="weekly-week-button${w.inProgress?' weekly-ongoing':''}" data-weekly-point="${w.id}" aria-pressed="${w===selection}" aria-label="${weekLabel(w)}, ${weeklyDates(w)}, ${weeklyChartValue(w)}${w.inProgress?', w trakcie':''}"><span>${w.number===null?'Teraz':'Tydz. '+w.number}</span><small>${weeklyDate(w.from)}</small></button>`).join('')}</div>
   </div></div>
  </div>`;
 }
@@ -481,37 +510,37 @@ function weeklyChart(weeks){
  return `<div class="weekly-switch" role="group" aria-label="Wskaźnik wykresu">${Object.entries(weeklyModes).map(([id,label])=>`<button class="btn" type="button" data-weekly-mode="${id}" aria-pressed="${id===weeklyMetric}">${label}</button>`).join('')}</div>
  ${weeklyPlot(weeks)}
  <div class="weekly-detail" data-weekly-detail role="status">${weeklyChartDetail(weeks.find(w=>w.id===weeklyWeek))}</div>
- ${weeklyReport.rows.length-1>weeks.length?`<button class="btn weekly-more" type="button" data-weekly-more="more">Pokaż kolejne 8 tygodni <span aria-hidden="true">↓</span></button>`:''}
+ ${weeklyReport.rows.length>weeks.length?`<button class="btn weekly-more" type="button" data-weekly-more="more">Pokaż kolejne 8 tygodni <span aria-hidden="true">↓</span></button>`:''}
  ${weeks.length>8?`<button class="btn weekly-more" type="button" data-weekly-more="collapse">Zwiń do 8 tygodni <span aria-hidden="true">↑</span></button>`:''}`;
 }
 
 function weeklyHistory(weeks){
- const progress=weeklyMetric==='progress',key=progress?'tonnage':weeklyMetric;
+ const progress=weeklyMetric==='progress',key=chartKey();
  if(!weeks.length)return '<p class="hint">Brak zakończonych tygodni w historii.</p>';
  return `${progress?'<p class="hint">Zmiana tonażu względem poprzedniego tygodnia</p>':''}
  ${[...weeks].reverse().map(w=>{
   const change=weekDelta(w,key);
   return `<article class="weekly-history-row" data-week="${w.id}">
-   <div class="weekly-detail-row"><span><strong>${weekLabel(w)}</strong> · ${weeklyDates(w)}</span><strong class="${progress?'weekly-'+weekTone(change):''}">${progress?weekDeltaLabel(change):weekValue(w,key,'kg')}</strong></div>
-   <div class="weekly-detail-row"><span>${w.workouts?weekCount(w,'workouts'):'Brak treningów'} · ${weekCount(w,'sets')}</span>${progress?'':`<span class="weekly-${weekTone(change)}" aria-label="Zmiana względem poprzedniego tygodnia">${weekDeltaLabel(change)}</span>`}</div>
+   <div class="weekly-detail-row"><span><strong>${weekLabel(w)}</strong> · ${weeklyDates(w)}</span><strong class="weekly-${weekChartTone(w,change)}">${weeklyChartValue(w)}</strong></div>
+   <div class="weekly-detail-row"><span>${w.workouts?weekCount(w,'workouts'):'Brak treningów'} · ${weekCount(w,'sets')}${w.inProgress?' · W trakcie':''}</span>${progress?'':`<span class="weekly-${weekChartTone(w,change)}" aria-label="Zmiana względem poprzedniego tygodnia">${weekChangeText(w,change)}</span>`}</div>
    ${w.unknownConvention?'<div class="weekly-no-workouts">Starsze serie · zapisane kg</div>':''}${weeklyIssues(w)}
   </article>`;
  }).join('')}`;
 }
 
 function visibleWeeks(){
- const weeks=weeklyReport.rows.filter(w=>!w.inProgress).slice(-weeklyLimit);
- if(!weeks.some(w=>w.id===weeklyWeek))weeklyWeek=weeks.at(-1)?.id??null;
+ const weeks=weeklyReport.rows.slice(-weeklyLimit);
+ if(!weeks.some(w=>w.id===weeklyWeek))weeklyWeek=(weeks.at(-2)??weeks.at(-1))?.id??null;
  return weeks;
 }
 
 function weeklySummary(week){
- const title=week&&week!==weeklyReport.rows.at(-2)?'Wybrany tydzień':'Ostatni zakończony tydzień';
+ const title=week?.inProgress?'Bieżący tydzień':week&&week!==weeklyReport.rows.at(-2)?'Wybrany tydzień':'Ostatni zakończony tydzień';
  return `<div class="weekly-heading"><h2 id="weekly-summary-title">${title}</h2>${week?`<span>${weekLabel(week)}</span>`:''}</div>
- <div class="weekly-date">${week?weeklyDates(week)+' · zmiana tydzień do tygodnia':'Brak zakończonych tygodni w historii'}</div>
+ <div class="weekly-date">${week?weeklyDates(week)+(week.inProgress?' · zmiany tymczasowe':' · zmiana tydzień do tygodnia'):'Brak zakończonych tygodni w historii'}</div>
  <div class="stat-grid">${weeklyTiles.map(([key,label,unit])=>{
   const change=weekDelta(week,key);
-  return `<div class="stat-tile weekly-tile" data-weekly-metric="${key}"><small>${label}</small><strong>${weekValue(week,key,unit)}</strong><span class="weekly-${weekTone(change)}">${weekDeltaLabel(change)}</span></div>`;
+  return `<div class="stat-tile weekly-tile" data-weekly-metric="${key}"><small>${label}</small><strong>${weekValue(week,key,unit)}</strong><span class="weekly-${weekChartTone(week,change)}">${weekDeltaLabel(change)}</span></div>`;
  }).join('')}</div>
  ${week&&!week.workouts?'<p class="hint">Brak treningów w tym tygodniu.</p>':''}${week?weeklyIssues(week):''}`;
 }
@@ -538,7 +567,7 @@ function weeklyScreen(){
    <div data-weekly-history>${weeklyHistory(weeks)}</div>
   </details>
   <details class="weekly-method"><summary>Jak liczymy tonaż</summary>
-   <p class="hint">Tygodnie ISO od poniedziałku do niedzieli według dat treningów w Europe/Warsaw. Zmiany dotyczą sąsiednich zakończonych tygodni z pełnymi wynikami i niezerową podstawą.</p>
+   <p class="hint">Tygodnie ISO od poniedziałku do niedzieli według dat treningów w Europe/Warsaw. Zmiany dotyczą sąsiednich tygodni z pełnymi wynikami i niezerową podstawą. Porównanie trwającego tygodnia jest tymczasowe.</p>
    <p class="hint">Tonaż to zapisane obciążenie zewnętrzne × powtórzenia, bez masy ciała i masy sanek. Dwie strony mnożą ciężar tylko przy jawnym zapisie obu stron i ciężarze jednego przyrządu. Starsze serie sumujemy według zapisanych kg, bez przeliczania stron. Osobne zapisy L/P i back-offy liczą się oddzielnie. Segmenty dropsetu zwiększają tonaż i powtórzenia jednej serii. Większy tonaż może wynikać z większej liczby treningów lub serii. Sam tonaż nie wystarcza do potwierdzenia wzrostu siły.</p>
    <p class="hint">≥ oznacza znaną część wyniku. Kreska oznacza brak podstawy do obliczenia wskaźnika lub zmiany.</p>
   </details>
@@ -758,13 +787,22 @@ on('click',e=>{
  const formerWeek=weeklyWeek,weeks=visibleWeeks();
  chart.innerHTML=weeklyChart(weeks);
  $('[data-weekly-history]').innerHTML=weeklyHistory(weeks);
- if(formerWeek!==weeklyWeek)$('[data-weekly-summary]').innerHTML=weeklySummary(weeks.at(-1));
+ if(formerWeek!==weeklyWeek)$('[data-weekly-summary]').innerHTML=weeklySummary(weeks.find(w=>w.id===weeklyWeek));
  const scroll=chart.querySelector('[data-weekly-scroll]');
  if(scroll)scroll.scrollLeft=scroll.scrollWidth-scroll.clientWidth-distanceFromEnd;
  const focus=mode?chart.querySelector(`[data-weekly-mode="${weeklyMetric}"]`):
   chart.querySelector(`[data-weekly-more="${more.dataset.weeklyMore}"]`)??chart.querySelector('[data-weekly-more]')??chart.querySelector('[data-weekly-mode][aria-pressed="true"]');
  focus?.focus({preventScroll:true});
 });
+function refreshWeeklyDate(){
+ if(tab==='settings'&&dataView==='weekly'&&weeklyReport?.to!==overview.warsawDate()){
+  const historyOpen=$('.weekly-history')?.open;
+  render();
+  if(historyOpen&&$('.weekly-history'))$('.weekly-history').open=true;
+ }
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshWeeklyDate();});
+setInterval(refreshWeeklyDate,30000);
 on('click',e=>{if(e.target.closest('[data-plan-switch]')){switchPlans=true;switchPlanId=null;render();}if(e.target.closest('[data-switch-cancel]')){switchPlans=false;switchPlanId=null;render();}if(e.target.closest('[data-switch-preview]')&&switchPlanId){selectedPlanId=switchPlanId;render();document.querySelector('[data-selected-plan]').scrollIntoView({block:'start'});}});
 on('change',e=>{if(e.target.id==='switchPlanId'){switchPlanId=e.target.value||null;render();}if(e.target.id==='importedPlanId'){selectedPlanId=e.target.value;render();}if(e.target.id==='weeklyPlan'){weeklyPlanId=e.target.value;weeklyWeek=null;render();$('#weeklyPlan')?.focus({preventScroll:true});}if(e.target.matches('[data-exercise-plan]')){exercisePlanFilters.set(e.target.dataset.exercisePlan,e.target.value);render();}});
 async function commitPlan(next){await database.commit(next,{backupBefore:true});data=database.value;journalAPI=journal;}

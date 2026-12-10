@@ -112,9 +112,9 @@ function weeklyResult(data,entry,snapshot,position){
  return {totals};
 }
 
-function weekChange(week,previous,metric){
+function weekChange(week,previous,metric,{provisional=false}={}){
  const value=week[metric],base=previous?.[metric];
- if(!previous||week.partial||previous.partial||week.missing[metric]||previous.missing[metric]||value===null||base===null)return null;
+ if(!previous||week.partial&&!provisional||previous.partial||week.missing[metric]||previous.missing[metric]||value===null||base===null)return null;
  return {absolute:value-base,percent:base===0?null:100*(value/base-1)};
 }
 
@@ -187,7 +187,11 @@ export function weeklyStats(data,planId,{from,to,today=warsawDate(),catalog=null
   if(!w.missing.tonnagePerSet&&w.sets>0)w.tonnagePerSet=w.tonnage/w.sets;
  });
  rows.forEach((w,i)=>{
-  w.delta=Object.fromEntries(WEEK_METRICS.map(k=>[k,weekChange(w,rows[i-1],k)]));
+  const previous=rows[i-1];
+  w.delta=Object.fromEntries(WEEK_METRICS.map(k=>[k,weekChange(w,previous,k)]));
+  if(w.inProgress&&w.from>=start&&boundTo>=today){
+   w.provisionalDelta=Object.fromEntries(WEEK_METRICS.map(k=>[k,weekChange(w,previous,k,{provisional:true})]));
+  }
  });
  const totals=Object.fromEntries(METRICS.map(k=>[k,rows.reduce((n,w)=>n+w[k],0)]));
  const missing=Object.fromEntries(METRICS.map(k=>[k,rows.reduce((n,w)=>n+w.missing[k],0)]));
