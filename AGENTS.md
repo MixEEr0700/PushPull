@@ -42,3 +42,10 @@ Po każdym zadaniu podaj: co zmieniono, co zachowano, rzeczywiście wykonane tes
 - Nie ograniczaj zakresu testów integralności danych, backupów ani przywracania w celu oszczędzania minut.
 - Nie zmieniaj Billing, limitów ani budżetów bez jednoznacznej zgody właściciela.
 - Traktuj powyższe zasady jako trwałe wymagania dla kolejnych prac.
+
+## Dobór modeli, wysiłku i narzędzi (16.12.2026)
+
+- Przy każdym zleceniu do Codexa lub Work podaj rekomendowany model, wysiłek myślowy i krótkie uzasadnienie. Zaczynaj od najmniej zasobochłonnego wariantu zapewniającego wymaganą jakość; standardowa szybkość.
+- Sol Instant: proste pytania i e-maile; 6.1 Terra Low: rutynowe operacje na plikach, import, eksport, gotowe skrypty i standardowa obsługa API/MCP; 6.2 Sol Medium: diagnostyka i programowanie; Sol High: trudna diagnostyka infrastruktury; Sol Extra High: szczególnie złożone analizy; 6.3 Astra: wyjątkowo trudne zadania, wysiłek według potrzeb. To rekomendacje, nie potwierdzony ranking kosztów. Eskaluj tylko z uzasadnieniem.
+- Najpierw MCP/API, następnie istniejące pliki i deterministyczne skrypty. Przed zleceniem sterowania przeglądarką (Computer Use) zaproponuj właścicielowi samodzielne pozyskanie danych, podając konkretne kroki i wymagany rezultat. Dopiero gdy właściciel nie może ich pozyskać i zleci wykonanie, użyj przeglądarki. Nie dotyczy zwykłego wyszukiwania publicznych informacji w internecie.
+- Po dwóch identycznych niepowodzeniach przerwij powtarzanie i zdiagnozuj przyczynę. Nie ponawiaj pełnych audytów bez potrzeby. Oszczędzanie limitów nie zwalnia z kontroli jakości, bezpieczeństwa, integralności danych ani wymaganych testów i akceptacji.
