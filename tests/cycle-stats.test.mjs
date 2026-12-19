@@ -331,12 +331,15 @@ test('matching partial V2 cycles expose missing planned results and keep the rec
   assert.ok(cycle.issues.every(i=>!['Brzuch','Łydka'].includes(i.exercise)));
  }
  assert.deepEqual([first.tonnage,second.tonnage],[4000,4400]);
+ assert.equal(second.tonnageSets,second.sets);
  assert.equal(second.comparable,false);
  assert.deepEqual(second.incomparableReasons,['missing-data']);
  assert.ok(Math.abs(second.delta.tonnage.percent-10)<1e-9);
  const week=weeklyStats(d,PLAN_ID,options).rows.findLast(w=>!w.inProgress);
  assert.deepEqual(week.issues,second.issues);
  assert.equal(week.delta.tonnage,null);
+ assert.equal(week.tonnageComparisonBlocker,'results');
+ assert.equal(week.tonnageSets,week.sets);
  assert.deepEqual(d,before);
 
  // Explicitly skipped planned exercises resolve the gaps while open exercises

@@ -393,7 +393,11 @@ const weeklyDates=week=>{
 const weekLabel=week=>week.number===null?'Bieżący tydzień':'Tydzień '+week.number;
 const weekPercent=value=>weeklyPercent.format(value/100).replace('-','−');
 const weekTone=value=>value>0?'up':value<0?'down':'neutral';
-const weekValue=(week,key,unit='')=>week?.[key]==null?'—':(key!=='tonnagePerSet'&&week.missing[key]?'≥ ':'')+weeklyNumber.format(week[key])+(unit?' '+unit:'');
+function weekValue(week,key,unit=''){
+ const value=week?.[key],missing=week?.missing[key];
+ if(value==null||key==='sets'&&value===0&&missing)return '—';
+ return (key!=='tonnagePerSet'&&missing?'≥ ':'')+weeklyNumber.format(value)+(unit?' '+unit:'');
+}
 function tonnageSetScope(aggregate,key){
  if(key!=='tonnagePerSet'||aggregate?.tonnagePerSet==null)return '';
  const counts=aggregate.missing.tonnagePerSet
@@ -412,6 +416,7 @@ const weekChangeText=(week,change)=>weekDeltaLabel(change)+(week.inProgress&&cha
 const weekDeltaLabel=value=>value===null?'—':weekPercent(value);
 const weeklyReasons={
  'no-results':'brak zapisanego wyniku',
+ 'no-session-results':'trening bez zapisanych wyników',
  'series':'brak listy wykonanych serii',
  'invalid-series':'niepełny ciężar lub powtórzenia w serii',
  'convention':'brak zapisanej konwencji ciężaru',
@@ -419,14 +424,28 @@ const weeklyReasons={
  'binding':'konwencja wyniku bez potwierdzenia w zapisie lub w historycznym planie'
 };
 
+const resultIssueLabels={
+ 'no-results':'Brak wyników zaplanowanych ćwiczeń',
+ 'no-session-results':'Trening bez zapisanych wyników',
+ 'series':'Brak listy wykonanych serii',
+ 'invalid-series':'Brak ciężaru lub powtórzeń w serii',
+ 'convention':'Brak konwencji ciężaru',
+ 'unit':'Niepotwierdzona jednostka kg',
+ 'binding':'Niepotwierdzone powiązanie konwencji z planem'
+};
+
+function resultIssueSummary(aggregate){
+ return [...new Set(aggregate.issues.map(issue=>issue.reason))].map(reason=>resultIssueLabels[reason]).join(' · ');
+}
+
 function weeklyIssues(week){
  if(!week.issues.length)return '';
- return `<details class="weekly-issues"><summary>Brak pełnych danych</summary><ul>${week.issues.map(issue=>`<li><strong>${esc(issue.exercise)}</strong> · ${weeklyDate(issue.date)}<br>${weeklyReasons[issue.reason]}</li>`).join('')}</ul></details>`;
+ return `<details class="weekly-issues"><summary>${resultIssueSummary(week)}</summary><ul>${week.issues.map(issue=>`<li><strong>${esc(issue.exercise)}</strong> · ${weeklyDate(issue.date)}<br>${weeklyReasons[issue.reason]}</li>`).join('')}</ul></details>`;
 }
 
 function weeklyCurrent(week,previous){
  const ratio=previous?.tonnage>0&&!previous.missing.tonnage&&!week.missing.tonnage?week.tonnage/previous.tonnage*100:null;
- const unavailable=week.missing.tonnage?'Bieżący tonaż ma niepełne dane.':'Brak pełnej, niezerowej podstawy porównania.';
+ const unavailable=weeklyProgressBlocker(week,'Bieżący tydzień')??'Brak podstawy porównania.';
  const attainment=ratio===null?'—':weeklyNumber.format(ratio)+'%';
  return `<section class="card weekly-current" aria-labelledby="weekly-current-title">
   <div class="weekly-heading"><h2 id="weekly-current-title">Bieżący tydzień</h2>${week.number===null?'':`<span>${weekLabel(week)}</span>`}</div>
@@ -442,6 +461,7 @@ function weeklyChartMetric(week){
  const key=chartKey();
  if(weeklyMetric==='progress')return weekDelta(week,key);
  if(key==='tonnagePerSet')return week.tonnagePerSet;
+ if(key==='sets'&&week.sets>0)return week.sets;
  if(week.missing[key]||isWeeklyLine()&&!week.workouts&&!week.inProgress)return null;
  return week[key];
 }
@@ -450,14 +470,37 @@ function weeklyChartValue(week){
  return weeklyMetric==='progress'?weekChangeText(week,weekDelta(week,'tonnage')):weekValue(week,chartKey(),chartUnit());
 }
 
+function weeklyProgressBlocker(week,selectedLabel='Wybrany tydzień'){
+ const blocker=week.tonnageComparisonBlocker;
+ if(blocker==='results'){
+  const previous=weeklyReport.rows[weeklyReport.rows.indexOf(week)-1];
+  return [
+   week.missing.tonnage&&`${selectedLabel} (${resultIssueSummary(week)})`,
+   previous.missing.tonnage&&`Poprzedni tydzień (${resultIssueSummary(previous)})`
+  ].filter(Boolean).join(' · ');
+ }
+ return ({
+  'first-week':'Brak poprzedniego tygodnia w historii',
+  'selected-range':'Zakres obejmuje tylko część wybranego tygodnia',
+  'previous-range':'Zakres obejmuje tylko część poprzedniego tygodnia',
+  'zero-base':'Tonaż poprzedniego tygodnia wynosi 0 kg'
+ })[blocker];
+}
+
 function weeklyChartDetail(week){
  if(!week)return '<p class="hint">Brak treningów w historii.</p>';
  const key=chartKey(),change=weekDelta(week,key),progress=weeklyMetric==='progress';
- const status=week.missing[key]?'Brak pełnych danych':!week.workouts?'Brak treningów':'';
+ const blocker=progress&&change===null?weeklyProgressBlocker(week):null;
+ const activity=week.workouts?weekCount(week,'workouts')+' · '+weekCount(week,'sets'):'Brak treningów';
+ let status=activity;
+ if(week.missing[key]&&!blocker){
+  status=key==='sets'&&week.sets>0?'Zapisane serie · zakres niepełny':resultIssueSummary(week);
+ }
  const comparison=change===null?'Brak porównania z poprzednim tygodniem':
   progress?'Względem poprzedniego tygodnia':weekChangeText(week,change);
  return `<div class="weekly-detail-row"><span><strong>${weekLabel(week)}</strong> · ${weeklyDates(week)}</span><strong class="weekly-${weekChartTone(week,change)}">${weeklyChartValue(week)}</strong></div>
- <div class="weekly-detail-row"><span>${status||weekCount(week,'workouts')+' · '+weekCount(week,'sets')}${week.inProgress?' · W trakcie':''}</span><span>${comparison}</span></div>
+ <div class="weekly-detail-row"><span>${status}${week.inProgress?' · W trakcie':''}</span><span>${comparison}</span></div>
+ ${blocker?`<div class="weekly-no-workouts">${blocker}</div>`:''}
  ${tonnageSetScope(week,key)}`;
 }
 
@@ -511,7 +554,7 @@ function weeklyPlot(weeks){
    </svg>
    <div class="weekly-week-buttons">${weeks.map(w=>`<button type="button" class="weekly-week-button${w.inProgress?' weekly-ongoing':''}" data-weekly-point="${w.id}" aria-pressed="${w===selection}" aria-label="${weekLabel(w)}, ${weeklyDates(w)}, ${weeklyChartValue(w)}${w.inProgress?', w trakcie':''}"><span>${w.number===null?'Teraz':'Tydz. '+w.number}</span><small>${weeklyDate(w.from)}</small></button>`).join('')}</div>
   </div></div>
- </div>`;
+ </div>${progress&&values.every(value=>value===null)?'<p class="hint">Brak porównań procentowych w tym zakresie. Wybierz tydzień, aby sprawdzić przyczynę.</p>':''}`;
 }
 
 const weeklyWindowSize=8;
@@ -651,11 +694,10 @@ function statsModeSwitch(){
 const cycleTiles=[['tonnage','Tonaż cyklu','kg'],['tonnagePerSet','Tonaż na serię','kg'],['sets','Liczba serii',''],['reps','Liczba powtórzeń','']];
 const cycleReasons={
  'repeated-session':'powtórzony typ sesji',
- 'unverified-structure':'niepotwierdzona struktura planu / brak snapshotu',
+ 'unverified-structure':'niepotwierdzona historyczna struktura planu',
  'structure-changed':'zmiana planu, ćwiczeń lub liczby serii',
  'different-exercises':'różny zestaw wykonanych ćwiczeń',
  'convention-changed':'zmiana konwencji ciężaru',
- 'missing-data':'częściowe braki danych / konwencji kg',
  'zero-base':'zerowy tonaż w cyklu bazowym'
 };
 const cycleIncomparable=cycle=>cycle.incomparableReasons.some(r=>r!=='zero-base');
@@ -688,7 +730,17 @@ const cycleMetaNotes=cycle=>{
  if(cycle.isBaseline)notes.push('Cykl bazowy (bez % progresu)');
  if(cycle.manualOrder)notes.push('Zmieniona kolejność');
  if(cycleIncomparable(cycle)){
-  notes.push('Zmiana zapisanej objętości · nieporównywalny zakres: '+cycle.incomparableReasons.filter(r=>r!=='zero-base').map(r=>cycleReasons[r]??r).join(', '));
+  const reasons=cycle.incomparableReasons.filter(reason=>reason!=='zero-base'&&reason!=='missing-data').map(reason=>cycleReasons[reason]);
+  if(cycle.incomparableReasons.includes('missing-data')){
+   const previous=cycleReport.completed[cycle.number-2];
+   for(const compared of [cycle,previous]){
+    const issues=resultIssueSummary(compared);
+    const coverage=compared.unverifiedCompleteness?'Niepotwierdzona lista oczekiwanych ćwiczeń':'';
+    if(issues||coverage)reasons.push(`${cycleLabel(compared)} (${[issues,coverage].filter(Boolean).join(' · ')})`);
+   }
+  }
+  const label=cycleDelta(cycle,'tonnage')===null?'Nieporównywalny zakres':'Zmiana zapisanej objętości · nieporównywalny zakres';
+  notes.push([label,...reasons].join(' · '));
  }
  return notes;
 };
@@ -948,7 +1000,7 @@ function cycleScreenContent(all,plan,catalog){
   <details class="weekly-method"><summary>Jak liczymy cykle</summary>
    <p class="hint">Pełny cykl obejmuje wszystkie jednostki rotacji planu (${esc(cycleReport.unitOrder.join(' → '))}), niezależnie od dat, tygodni, miesięcy i lat.</p>
    <p class="hint">Pierwszy pełny cykl jest bazowy (bez procentowego progresu). Kolejne pełne cykle porównujemy wyłącznie z poprzednim pełnym cyklem. Nieukończone cykle i fragmenty ze środka cyklu prezentujemy osobno na pomarańczowo, bez udziału w porównaniach.</p>
-   <p class="hint">Powtórzone typy sesji, zmiany planu/ćwiczeń/liczby serii, brak pełnych wyników lub zerowa podstawa oznaczają cykl jako nieporównywalny — bez generowania mylących wartości procentowych.</p>
+   <p class="hint">Przy różnicach w strukturze lub brakach danych oznaczamy zmianę zapisanej objętości wprost. Procent wymaga niezerowej podstawy.</p>
    <p class="hint">Tonaż to zapisane obciążenie zewnętrzne × powtórzenia, bez masy ciała i masy sanek. ≥ oznacza znaną część wyniku. Kreska oznacza brak podstawy do obliczenia wskaźnika lub zmiany.</p>
   </details>
   ${cycleReport.invalidDates?'<p class="hint" role="status">Pominięto sesje z nieprawidłową datą.</p>':''}

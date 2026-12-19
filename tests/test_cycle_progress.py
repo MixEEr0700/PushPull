@@ -134,6 +134,30 @@ class CycleProgress(BrowserHarness):
         issues = summary.locator('.weekly-issues')
         issues.locator('summary').tap()
         expect(issues.locator('li').filter(has_text='28.12')).to_have_count(6)
+        expect(issues.locator('summary')).to_have_text('Brak wyników zaplanowanych ćwiczeń')
+        expect(summary.locator('[data-cycle-metric=tonnagePerSet]')).to_contain_text('8/8 zapisanych serii')
+        expect(summary.locator('.cycle-meta')).to_contain_text('Cykl 2 (Brak wyników zaplanowanych ćwiczeń)')
+        expect(summary.locator('.cycle-meta')).to_contain_text('Cykl 1 (Brak wyników zaplanowanych ćwiczeń)')
+
+        partial_history = self.state()
+        self.page.locator('[data-stats-view=weekly]').tap()
+        weekly_chart = self.page.locator('[data-weekly-chart]')
+        weekly_chart.locator('[data-weekly-mode=progress]').tap()
+        weekly_chart.locator('[data-weekly-point="2026-W53"]').tap()
+        expect(weekly_chart.locator('svg rect')).to_have_count(0)
+        expect(weekly_chart).to_contain_text('Brak porównań procentowych w tym zakresie')
+        details = weekly_chart.get_by_role('status')
+        expect(details).to_contain_text('Wybrany tydzień (Brak wyników zaplanowanych ćwiczeń)')
+        expect(details).to_contain_text('Poprzedni tydzień (Brak wyników zaplanowanych ćwiczeń)')
+
+        weekly_chart.locator('[data-weekly-mode=sets]').tap()
+        expect(weekly_chart.locator('svg rect')).to_have_count(5)
+        expect(details).to_contain_text('≥ 6')
+        expect(details).to_contain_text('Zapisane serie · zakres niepełny')
+        expect(self.page.locator('[data-weekly-metric=sets] strong')).to_have_text('≥ 6')
+        self.assertTrue(self.page.evaluate('document.documentElement.scrollWidth <= innerWidth'))
+        self.assertEqual(self.state(), partial_history)
+
 
 
     def test_realistic_six_v2_cycles_through_real_save_path(self):

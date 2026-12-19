@@ -127,9 +127,17 @@ function weeklyResult(data,entry,snapshot,position){
  return {totals};
 }
 
-function weekChange(week,previous,metric,{provisional=false}={}){
- const value=week[metric],base=previous?.[metric];
- if(!previous||week.partial&&!provisional||previous.partial||week.missing[metric]||previous.missing[metric]||value===null||base===null)return null;
+function weekChangeBlocker(week,previous,metric,provisional){
+ if(!previous)return 'first-week';
+ if(week.partial&&!provisional)return 'selected-range';
+ if(previous.partial)return 'previous-range';
+ if(week.missing[metric]||previous.missing[metric]||week[metric]===null||previous[metric]===null)return 'results';
+ return null;
+}
+
+function weekChange(week,previous,metric,provisional=false){
+ if(weekChangeBlocker(week,previous,metric,provisional))return null;
+ const value=week[metric],base=previous[metric];
  return {absolute:value-base,percent:base===0?null:100*(value/base-1)};
 }
 
@@ -178,7 +186,7 @@ export function weeklyStats(data,planId,{from,to,today=warsawDate(),catalog=null
   const unresolved=unresolvedResults(session,expected,recordedIds,skippedIds);
   if(unresolved.length){
    for(const k of VOLUME_METRICS)w.missing[k]++;
-   for(const e of unresolved)w.issues.push({date:session.date,exercise:e.name,reason:'no-results'});
+   for(const e of unresolved)w.issues.push({date:session.date,exercise:e.name,reason:expected?'no-results':'no-session-results'});
   }
   for(const entry of entries){
    const position=positions.find(p=>p.id===entry.journalPositionId&&entry.journalSnapshotId===snapshot.id&&p.exerciseId===entry.exerciseId&&p.variantId===entry.journalVariantId);
@@ -202,9 +210,12 @@ export function weeklyStats(data,planId,{from,to,today=warsawDate(),catalog=null
  rows.forEach((w,i)=>{
   const previous=rows[i-1];
   w.delta=Object.fromEntries(WEEK_METRICS.map(k=>[k,weekChange(w,previous,k)]));
-  if(w.inProgress&&w.from>=start&&boundTo>=today){
-   w.provisionalDelta=Object.fromEntries(WEEK_METRICS.map(k=>[k,weekChange(w,previous,k,{provisional:true})]));
+  const provisional=w.inProgress&&w.from>=start&&boundTo>=today;
+  if(provisional){
+   w.provisionalDelta=Object.fromEntries(WEEK_METRICS.map(k=>[k,weekChange(w,previous,k,true)]));
   }
+  w.tonnageComparisonBlocker=weekChangeBlocker(w,previous,'tonnage',provisional)
+   ??(previous.tonnage===0?'zero-base':null);
  });
  const totals=Object.fromEntries(METRICS.map(k=>[k,rows.reduce((n,w)=>n+w[k],0)]));
  const missing=Object.fromEntries(METRICS.map(k=>[k,rows.reduce((n,w)=>n+w.missing[k],0)]));
@@ -281,7 +292,7 @@ function aggregateCycleSessions(data,group,unitOrder,catalog,entriesBySession){
   if(!entries.length&&unresolved.length)cycle.hasInvalidData=true;
   for(const e of unresolved){
    for(const k of VOLUME_METRICS)cycle.missing[k]++;
-   cycle.issues.push({date:session.date,exercise:e.name,reason:'no-results'});
+   cycle.issues.push({date:session.date,exercise:e.name,reason:expected?'no-results':'no-session-results'});
   }
   const convPairs=[];
   for(const entry of entries){
