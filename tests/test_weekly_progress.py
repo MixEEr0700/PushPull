@@ -19,7 +19,7 @@ class WeeklyProgress(BrowserHarness):
         expect(self.page.locator('[data-act=start]')).to_be_visible()
         workouts = [
             ['2026-05-04', 40, 4], ['2026-09-14', 50, 5],
-            ['2026-10-12', 62, 10], ['2026-10-13', 10, 1, 'unknown'],
+            ['2026-10-12', 40, 6], ['2026-10-13', 10, 2, 'unknown'], ['2026-10-14', 60, 1],
             ['2026-10-19', 80, 10], ['2026-10-26', 100, 8],
             ['2026-11-03', 80, 10], ['2026-11-04', 20, 6, 'extra'],
             ['2026-11-16', 75, 12], ['2026-11-23', 70, 16],
@@ -38,7 +38,9 @@ class WeeklyProgress(BrowserHarness):
             for(const [date,kg,count,kind] of workouts){
               const s={id:crypto.randomUUID(),date,status:'done',seq:data.sessions.length+1,type:'PUSH A'};
               data.sessions.push(s);await j.startSession(data,s,date+'T10:00:00.000Z');
-              const ex=v.views(data.trainingJournal.model,v.PLAN_ID,s.type,data).find(e=>e.id===(kind==='unknown'?'PUSH-A-8':'PUSH-A-1'));
+              const exercises=v.views(data.trainingJournal.model,v.PLAN_ID,s.type,data);
+              const ex=exercises.find(e=>e.id===(kind==='unknown'?'PUSH-A-8':'PUSH-A-1'));
+              s.skippedExerciseIds=exercises.filter(e=>e.id!==ex.id&&e.id!=='PUSH-A-8').map(e=>e.id);
               const performance=p.newPerformance(ex);
               if(kind==='extra'){
                 performance.conventionExplicit=true;
@@ -70,9 +72,11 @@ class WeeklyProgress(BrowserHarness):
         expect(history).to_be_hidden()
         expect(chart.locator('[data-weekly-mode=progress]')).to_have_attribute('aria-pressed', 'true')
         expect(chart.locator('svg .weekly-zero')).to_have_count(1)
-        expect(chart.locator('svg rect.weekly-up')).to_have_count(3)
-        expect(chart.locator('svg rect.weekly-neutral')).to_have_count(1)
-        expect(chart.locator('svg rect.weekly-down')).to_have_count(1)
+        expect(chart.locator('svg .weekly-line-progress')).to_have_count(6)
+        expect(chart.locator('svg .weekly-line-ongoing')).to_have_count(1)
+        expect(chart.locator('svg circle.weekly-up')).to_have_count(7)
+        expect(chart.locator('svg circle.weekly-ongoing')).to_have_count(1)
+        expect(chart.locator('svg rect')).to_have_count(0)
         expect(chart.locator('[data-weekly-point]')).to_have_count(8)
         expect(chart.locator('[data-weekly-range]')).to_have_value('24')
         expect(chart.locator('[data-weekly-window-label]')).to_have_text('Tygodnie 25–32')
@@ -108,7 +112,7 @@ class WeeklyProgress(BrowserHarness):
         expect(current_point).to_be_visible()
         for mode, value, change in (
             ('tonnage', '14\xa0400 kg', '+12,5%'),
-            ('progress', '+12,5%', '+12,5%'),
+            ('progress', '+80%', '+80%'),
             ('tonnagePerSet', '900 kg', '+40,6%'),
             ('sets', '16', '−20%'),
             ('reps', '160', '−20%'),
@@ -118,15 +122,12 @@ class WeeklyProgress(BrowserHarness):
             expect(tiles.locator('strong')).to_have_text(['14\xa0400 kg', '900 kg', '16', '160'])
             expect(chart.get_by_role('status')).to_contain_text(value)
             expect(chart.get_by_role('status')).to_contain_text(change+' (tymczasowo)')
-            if mode in ('tonnage','tonnagePerSet'):
+            if mode in ('tonnage','tonnagePerSet','progress','sets','reps'):
                 expect(chart.locator('svg circle.weekly-ongoing')).to_have_count(1)
                 expect(chart.locator('svg .weekly-line-ongoing')).to_have_count(1)
                 if mode == 'tonnage':
                     positions = chart.locator('svg circle').evaluate_all("points=>points.slice(-2).map(p=>Number(p.getAttribute('cy')))")
                     self.assertGreater(abs(positions[1] - positions[0]), 15)
-            else:
-                expect(chart.locator('svg rect.weekly-ongoing')).to_have_count(1)
-                expect(chart.locator('svg .weekly-zero')).to_have_count(1)
         switches = chart.locator('[data-weekly-mode]')
         self.assertEqual(len(set(switches.evaluate_all('buttons=>buttons.map(b=>b.offsetTop)'))), 2)
         self.assertTrue(chart.locator('.weekly-switch').evaluate('(e)=>e.scrollWidth<=e.clientWidth'))
@@ -136,6 +137,11 @@ class WeeklyProgress(BrowserHarness):
         expect(chart.get_by_role('status')).to_contain_text('−100%')
         expect(chart.get_by_role('status')).to_contain_text('Brak treningów')
         expect(tiles.locator('strong')).to_have_text(['0 kg', '—', '0', '0'])
+
+        chart.locator('[data-weekly-point="2026-W47"]').tap()
+        expect(chart.get_by_role('status')).to_contain_text('Skumulowana zmiana względem bazy')
+        expect(self.page.locator('[data-weekly-metric=tonnage] span')).to_have_text('+9\xa0000 kg (od zera)')
+        chart.locator('[data-weekly-point="2026-W46"]').tap()
 
         self.page.evaluate('window.weeklyScreen = document.querySelector(".weekly-page")')
         slider = chart.locator('[data-weekly-range]')
@@ -153,11 +159,22 @@ class WeeklyProgress(BrowserHarness):
         expect(slider).to_have_value('22')
         self.assert_window(chart, history, 23, 30)
         chart.locator('[data-weekly-mode=tonnage]').tap()
-        expect(history.locator('[data-week="2026-W42"]')).to_contain_text('≥ 6\xa0200 kg')
+        expect(history.locator('[data-week="2026-W42"]')).to_contain_text('≥ 3\xa0000 kg')
         issue = history.locator('[data-week="2026-W42"] details')
         issue.locator('summary').tap()
         expect(issue).to_contain_text('Brzuch')
         expect(issue).to_contain_text('brak zapisanej konwencji ciężaru')
+        chart.locator('[data-weekly-mode=tonnagePerSet]').tap()
+        chart.locator('[data-weekly-point="2026-W42"]').tap()
+        average = self.page.locator('[data-weekly-metric=tonnagePerSet]')
+        expect(average.locator('strong')).to_have_text('428,6 kg')
+        expect(average).to_contain_text('Średnia z serii z policzalnym tonażem')
+        expect(average).to_contain_text('7/9 zapisanych serii')
+        detail = chart.get_by_role('status')
+        expect(detail).to_contain_text('428,6 kg')
+        expect(detail).to_contain_text('7/9 zapisanych serii')
+        # W42 is the second column in this eight-week window.
+        expect(chart.locator('svg circle[cx="60"]')).to_have_count(1)
         for mode in ('tonnagePerSet', 'sets', 'reps', 'progress', 'tonnage'):
             chart.locator(f'[data-weekly-mode={mode}]').tap()
             self.assert_window(chart, history, 23, 30)

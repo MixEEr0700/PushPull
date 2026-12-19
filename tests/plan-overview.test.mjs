@@ -17,6 +17,15 @@ async function session(d,type,date,ids,status='done'){
  }
  return s;
 }
+function skipOtherExercises(d){
+ for(const session of d.sessions){
+  const snapshot=d.trainingJournal.sessionSnapshots.find(s=>s.id===session.journalSnapshotId);
+  const recorded=new Set(d.entries.filter(e=>e.sessionId===session.id).map(e=>e.exerciseId));
+  session.skippedExerciseIds=snapshot.model.positions
+   .filter(p=>p.unitId===snapshot.unitId&&p.setState==='specified'&&!recorded.has(p.exerciseId))
+   .map(p=>p.exerciseId);
+ }
+}
 
 test('ISO weeks cross calendar year and DST; current day is Europe/Warsaw',()=>{
  assert.deepEqual(weekOf('2021-01-01'),{id:'2020-W53',from:'2020-12-28',to:'2021-01-03'});
@@ -32,7 +41,9 @@ test('weekly totals use each actual side/segment once, drops count one set, A/B 
  await session(d,'PULL B','2021-01-04',['PULL-B-6-SKI','PULL-B-6-SHRUGS']);await session(d,'PUSH A','2021-01-18',['PUSH-A-3']);
  await session(d,'PUSH A','2021-01-05',['PUSH-A-3'],'active');
  const p=incoming();d=stageActivation(stagePlan(d,p,'owner'),p.planVersion.id,'2021-01-01T12:00:00.000Z');
- await session(d,'TEST-B','2021-01-04',['TEST-5']);const before=structuredClone(d);
+ await session(d,'TEST-B','2021-01-04',['TEST-5']);
+ skipOtherExercises(d);
+ const before=structuredClone(d);
  const r=weeklyStats(d,PLAN_ID,{from:'2020-12-28',to:'2021-01-24',today:'2021-01-20'});
  assert.deepEqual(r.rows.map(w=>[w.id,w.tonnage,w.sets,w.reps,w.workouts]),[['2020-W53',1920,9,96,2],['2021-W01',640,4,32,1],['2021-W02',0,0,0,0],['2021-W03',480,3,24,1]]);
  assert.equal(r.rows[1].delta.tonnage.absolute,-1280);assert.equal(r.rows[2].delta.tonnage.percent,-100);assert.equal(r.rows[3].partial,true);assert.equal(r.rows[3].delta.tonnage,null);
@@ -176,6 +187,7 @@ test('weekly external load respects both, L/P, drops, back-offs and an explicit 
  const historical='Nazwa zachowana w treningu';
  d.trainingJournal.sessionSnapshots.find(s=>s.sessionId===third.id).model.positions.find(p=>p.id===unknown.journalPositionId).label=historical;
  unknown.performance.conventionExplicit=true;
+ skipOtherExercises(d);
  const before=structuredClone(d);
  const {rows:[complete,incomplete,current]}=weeklyStats(d,PLAN_ID,{today:'2026-12-10'});
 
@@ -185,7 +197,13 @@ test('weekly external load respects both, L/P, drops, back-offs and an explicit 
  assert.equal(complete.tonnagePerSet,220);
  assert.equal(complete.additionalLoadTonnage,720);
  assert.equal(entryTotals(d,drop).tonnage,null,'the exercise chart retains its original load semantics');
- assert.deepEqual(incomplete.issues,[{date:third.date,exercise:historical,reason:'convention'}]);
+ assert.equal(incomplete.issues.length,1);
+ const [issue]=incomplete.issues;
+ assert.equal(issue.date,third.date);
+ assert.equal(issue.exercise,historical);
+ assert.equal(issue.reason,'convention');
+ assert.deepEqual(issue.history,{type:third.type,seq:third.seq,source:'snapshot',version:PLAN_ID,hasSnapshotRef:true});
+ assert.deepEqual(issue.detail,{exerciseId:unknown.exerciseId,positionId:unknown.journalPositionId});
  assert.deepEqual([incomplete.sets,incomplete.reps],[1,8]);
  assert.equal(incomplete.delta.tonnage,null);
  assert.equal(incomplete.delta.tonnagePerSet,null);
@@ -193,6 +211,7 @@ test('weekly external load respects both, L/P, drops, back-offs and an explicit 
  assert.equal(current.inProgress,true);
  assert.equal(current.delta.tonnage,null);
  assert.equal(current.provisionalDelta.tonnage,null,'an incomplete previous week is not a base');
+ assert.equal(current.tonnageComparisonBlocker,'results');
  assert.equal(current.provisionalDelta.sets.percent,-100);
  assert.deepEqual(d,before);
  assert.equal(first.status,'done');assert.equal(second.status,'done');
@@ -218,10 +237,12 @@ test('weekly percentages follow adjacent weeks across ISO years, including pause
  assert.equal(rows.at(-1).workouts,1);
  assert.equal(rows.at(-1).inProgress,true);
  assert.equal(rows.at(-1).provisionalDelta.tonnage.percent,null,'a provisional comparison also needs a nonzero base');
+ assert.equal(rows.at(-1).tonnageComparisonBlocker,'zero-base');
  assert.equal(rows.at(-1).provisionalDelta.tonnagePerSet,null);
  const live=weeklyStats(d,UNASSIGNED,{today:'2021-01-06'}).rows.at(-1);
  assert.equal(live.delta.tonnage,null);
  assert.equal(live.provisionalDelta.tonnage.percent,100);
+ assert.equal(live.tonnageComparisonBlocker,null);
  const settled=weeklyStats(d,UNASSIGNED,{today:'2021-02-01'}).rows;
  assert.equal(settled[4].delta.tonnage.percent,null,'a completed zero week supplies no denominator');
  assert.equal(settled[4].delta.tonnagePerSet,null,'the missing per-set value is not a zero observation');

@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 import shutil
 import sys
@@ -31,8 +32,16 @@ def generate(root=ROOT):
             raise ValueError('Missing or unsafe runtime asset: '+name)
         files[name]=path.read_bytes()
     template=(root/'scripts/service-worker.template.js').read_text()
-    precache=[{'path':name,'sha256':sha(files[name])} for name in ASSETS]
-    release=sha((template+json.dumps(precache,sort_keys=True)).encode())[:24]
+    # Hash a neutral identity slot, then stamp the actual document and verify
+    # those final bytes in the service worker cache.
+    pattern=rb'(<meta name="pushpull-release" content=")(?:[a-f0-9]{24}|__RELEASE__)(">)'
+    index,count=re.subn(pattern,rb'\g<1>__RELEASE__\g<2>',files['index.html'])
+    if count!=1:raise ValueError('Expected one release identity in index.html')
+    files['index.html']=index
+    inputs=[{'path':name,'sha256':sha(body)} for name,body in files.items()]
+    release=sha((template+json.dumps(inputs,sort_keys=True)).encode())[:24]
+    files['index.html']=re.sub(pattern,lambda m:m[1]+release.encode()+m[2],index)
+    precache=[{'path':name,'sha256':sha(body)} for name,body in files.items()]
     worker=template.replace('__RELEASE__',release).replace('__PRECACHE__',json.dumps(precache,indent=2))
     files['sw.js']=worker.encode()
     metadata={'format':'pushpull-static-release','version':1,'release':release,'files':{name:sha(body) for name,body in sorted(files.items())}}
@@ -65,11 +74,13 @@ def main():
     args=parser.parse_args()
     generated=generate()
     if args.refresh_worker:
-        (ROOT/'sw.js').write_bytes(generated['sw.js'])
-        print('Refreshed sw.js; no deployment performed')
+        for name in ('index.html','sw.js'):(ROOT/name).write_bytes(generated[name])
+        print('Refreshed release identity and sw.js; no deployment performed')
     elif args.check:
-        if (ROOT/'sw.js').read_bytes()!=generated['sw.js']:raise ValueError('Stale sw.js: run python3 scripts/build_release.py --refresh-worker')
-        print('Worker and runtime asset hashes match')
+        for name in ('index.html','sw.js'):
+            if (ROOT/name).read_bytes()!=generated[name]:
+                raise ValueError(f'Stale {name}: run python3 scripts/build_release.py --refresh-worker')
+        print('Release identity, worker and runtime asset hashes match')
     else:
         result=build(args.output)
         print('Built static release '+result['release']+' in '+str(args.output)+'; no deployment performed')

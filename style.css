@@ -177,6 +177,7 @@ button:focus-visible,summary:focus-visible{outline:2px solid #39ff74;outline-off
 .weekly-track svg{position:absolute;top:0;left:0;width:100%;height:150px;pointer-events:none;overflow:visible}
 .weekly-line,.weekly-grid,.weekly-zero,.weekly-gap{vector-effect:non-scaling-stroke}
 .weekly-line{stroke:#739583;stroke-width:1.8}
+.weekly-line-progress{stroke:var(--weekly-up);stroke-width:2}
 .weekly-line-ongoing{stroke:var(--weekly-current);stroke-dasharray:5 4}
 .weekly-page .weekly-ongoing{color:var(--weekly-current);fill:var(--weekly-current)}
 .weekly-grid{stroke:var(--weekly-rule)}
@@ -210,6 +211,7 @@ button:focus-visible,summary:focus-visible{outline:2px solid #39ff74;outline-off
 .weekly-issues summary,.weekly-method summary{cursor:pointer;padding:5px 0}
 .weekly-issues ul{margin:4px 0;padding-left:22px}
 .weekly-issues li{margin:5px 0}
+.weekly-issues [data-stats-session]{overflow-wrap:anywhere}
 .stats-view-switch{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:0 0 12px}
 .stats-view-switch .btn{min-height:44px;font-weight:700}
 .cycle-types,.cycle-meta{margin:6px 0 0}

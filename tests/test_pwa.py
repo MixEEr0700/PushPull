@@ -47,6 +47,9 @@ class ArtifactBuild(unittest.TestCase):
         expected=generate()
         self.assertEqual(expected,generate())
         self.assertEqual(expected['sw.js'],(ROOT/'sw.js').read_bytes())
+        self.assertEqual(expected['index.html'],(ROOT/'index.html').read_bytes())
+        identity=json.loads(expected['release.json'])['release']
+        self.assertIn(f'<meta name="pushpull-release" content="{identity}">'.encode(),expected['index.html'])
         self.assertEqual(set(expected),set(FILES))
         with tempfile.TemporaryDirectory() as tmp:
             build(tmp)
@@ -254,6 +257,24 @@ class PWADeployment(unittest.TestCase):
 
     def notification_state(self,page=None):
         return (page or self.page).evaluate('''async()=>{const d=await PushPullDB.open(()=>{});try{return {backup:d.export(),drafts:await d.readDrafts(),drive:await d.readDriveState(),revision:d.revision,legacy:d.raw}}finally{d.close()}}''')
+
+    def test_document_displays_its_release_with_service_workers_blocked(self):
+        browser_tab=self.browser.new_context(service_workers='block')
+        self.addCleanup(browser_tab.close)
+        page=browser_tab.new_page()
+        page.goto(self.url)
+        expect(page.locator('[data-act=start]')).to_be_visible()
+        self.assertFalse(page.evaluate('!!navigator.serviceWorker.controller'))
+        page.locator('[data-tab=settings]').click()
+        release=json.loads((self.controller['directory']/'release.json').read_text())['release'][:12]
+        expect(page.locator('[data-pwa-version]')).to_have_text('Wersja aplikacji: '+release)
+        self.controller['directory']=self.next_release('browser-tab-newer')
+        expect(page.locator('[data-pwa-version]')).to_have_text('Wersja aplikacji: '+release)
+        page.reload()
+        page.locator('[data-tab=settings]').click()
+        newer=json.loads((self.controller['directory']/'release.json').read_text())['release'][:12]
+        self.assertNotEqual(release,newer)
+        expect(page.locator('[data-pwa-version]')).to_have_text('Wersja aplikacji: '+newer)
 
     def test_issue44_existing_main_then_waiting_release_keeps_two_tabs_native_editor_and_history(self):
         source=self.path/'notice-main-source'
@@ -583,15 +604,25 @@ class PWADeployment(unittest.TestCase):
         self.page.locator('[data-weekly-mode=tonnage]').click()
         self.page.locator('.weekly-history > summary').click()
         expect(self.page.locator('#weeklyPlan')).to_have_value('v2-owner-2026-10-22')
-        expect(self.page.locator('[data-week="2026-W32"]')).to_contain_text('2 850 kg')
+        # These sessions record only PUSH-A-1, without explicit skips.
+        # Preserve the recorded points and the current-week marker, but never
+        # connect a partial recorded total to another week as if complete.
+        latest=self.page.locator('[data-week="2026-W32"]')
+        expect(latest).to_contain_text('≥ 2 850 kg')
+        expect(latest.locator('.weekly-issues > summary')).to_contain_text('Brak wyników zaplanowanych ćwiczeń')
+        expect(self.page.locator('[data-weekly-point="2026-W33"]')).to_have_class('weekly-week-button weekly-ongoing')
         expect(self.page.locator('.weekly-plot svg circle')).to_have_count(2)
-        expect(self.page.locator('.weekly-plot svg .weekly-line-ongoing')).to_have_count(1)
+        expect(self.page.locator('.weekly-plot svg circle.weekly-ongoing')).to_have_count(2)
+        expect(self.page.locator('.weekly-plot svg .weekly-line')).to_have_count(0)
         slider=self.page.locator('[data-weekly-range]')
         slider.press('Home')
-        expect(self.page.locator('[data-week="2026-W06"]')).to_contain_text('3 000 kg')
-        expect(self.page.locator('[data-week="2026-W07"]')).to_contain_text('3 150 kg')
+        for week,total in [('2026-W06','≥ 3 000 kg'),('2026-W07','≥ 3 150 kg')]:
+            row=self.page.locator(f'[data-week="{week}"]')
+            expect(row).to_contain_text(total)
+            expect(row.locator('.weekly-issues > summary')).to_contain_text('Brak wyników zaplanowanych ćwiczeń')
         expect(self.page.locator('.weekly-plot svg circle')).to_have_count(2)
-        expect(self.page.locator('.weekly-plot svg .weekly-line')).to_have_count(1)
+        expect(self.page.locator('.weekly-plot svg circle.weekly-ongoing')).to_have_count(2)
+        expect(self.page.locator('.weekly-plot svg .weekly-line')).to_have_count(0)
         self.page.locator('[data-weekly-shift="8"]').click()
         expect(self.page.locator('[data-week="2026-W15"]')).to_contain_text('Brak treningów')
         expect(self.page.locator('.weekly-plot svg circle')).to_have_count(0)
