@@ -53,7 +53,12 @@ class PlanOverview(BrowserHarness):
         expect(self.page.locator('[data-week="2026-W43"]')).to_contain_text('1 trening')
         expect(self.page.locator('.weekly-current .weekly-heading span')).to_have_text('Tydzień 2')
         expect(self.page.locator('[data-week="2026-W43"]')).to_contain_text('Tydzień 1')
-        self.page.locator('#weeklyPlan').select_option('v2-owner-2026-10-22');self.metric('tonnage','600kg');self.metric('sets','6')
+        self.page.locator('#weeklyPlan').select_option('v2-owner-2026-10-22')
+        # Only PULL-A-1 was recorded; other required positions were not skipped.
+        # The recorded totals stay visible, but are explicitly lower bounds.
+        self.metric('tonnage','≥600kg');self.metric('sets','≥6')
+        expect(self.page.locator('[data-weekly-summary] .weekly-issues > summary')).to_contain_text('Brak wyników zaplanowanych ćwiczeń')
+        expect(self.page.locator('[data-weekly-metric="tonnage"] span')).to_have_text('—')
         self.assertEqual(self.state(),before)
         self.page.locator('[data-tab=calendar]').click();self.page.locator('[data-day="2026-10-19"]').click()
         self.page.locator(f'[data-act=openSession][data-id="{sid}"]').click()
@@ -69,7 +74,7 @@ class PlanOverview(BrowserHarness):
         self.page.locator('[data-weekly-mode=tonnage]').click()
         self.page.locator('.weekly-history > summary').click()
         expect(self.page.locator('[data-week="2026-W42"]')).to_contain_text('Tydzień 1')
-        expect(self.page.locator('[data-week="2026-W42"]')).to_contain_text('550 kg')
+        expect(self.page.locator('[data-week="2026-W42"]')).to_contain_text('≥ 550 kg')
         expect(self.page.locator('[data-week="2026-W42"]')).to_contain_text('1 trening')
         expect(self.page.locator('[data-week="2026-W43"]')).to_contain_text('Brak treningów')
         self.assertEqual(self.state()['trainingJournal']['sessionSnapshots'],before['trainingJournal']['sessionSnapshots'])
