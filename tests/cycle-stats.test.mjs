@@ -357,6 +357,33 @@ test('matching partial V2 cycles expose missing planned results and keep the rec
  assert.deepEqual(weeklyStats(d,PLAN_ID,options).rows.flatMap(w=>w.issues),[]);
 });
 
+test('one saved result cannot cover a second historical position of the same exercise',async()=>{
+ const d=fresh();activate(d,'2026-10-01T08:00:00.000Z');
+ const m=d.trainingJournal.model;
+ const original=m.positions.find(p=>p.exerciseId==='PUSH-A-1');
+ const second={...original,id:original.id+':second-position',order:100,label:'Druga pozycja w historycznym planie'};
+ m.positions.push(second);
+ const main=m.sets.find(s=>s.positionId===original.id);
+ m.sets.push({...main,id:second.id+':set',positionId:second.id});
+ const weekdays=['2026-10-05','2026-10-06','2026-10-07','2026-10-08'];
+ for(const [i,type] of Object.keys(EXERCISE_BY_TYPE).entries())await addV2Session(d,type,weekdays[i],{kg:50});
+ const before=structuredClone(d);
+ const options={today:'2026-10-12'};
+ const [cycle]=cycleStats(d,PLAN_ID,options).completed;
+ const [week]=weeklyStats(d,PLAN_ID,options).rows;
+ for(const aggregate of [cycle,week]){
+  assert.equal(aggregate.tonnage,4000);
+  assert.equal(aggregate.tonnageSets,aggregate.sets);
+  assert.equal(aggregate.issues.length,1);
+  const [issue]=aggregate.issues;
+  assert.equal(issue.reason,'position-result');
+  assert.equal(issue.exercise,second.label);
+  assert.deepEqual(issue.detail,{exerciseId:original.exerciseId,positionId:second.id,otherPositions:[original.id]});
+  assert.deepEqual(issue.history,{type:'PUSH A',seq:1,source:'snapshot',version:PLAN_ID,hasSnapshotRef:true});
+ }
+ assert.deepEqual(d,before);
+});
+
 test('FIX-02 REGRESSION: PUSH-A-1 vs PUSH-A-2 with remaining exercises skipped (4000 vs 8000 kg) marks incomparable scope',async()=>{
  const d=fresh();activate(d,'2026-10-01T08:00:00.000Z');
  for(const [type,date] of [['PUSH A','2026-10-01'],['PULL A','2026-10-02'],['PUSH B','2026-10-03'],['PULL B','2026-10-04']]){

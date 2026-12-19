@@ -197,7 +197,13 @@ test('weekly external load respects both, L/P, drops, back-offs and an explicit 
  assert.equal(complete.tonnagePerSet,220);
  assert.equal(complete.additionalLoadTonnage,720);
  assert.equal(entryTotals(d,drop).tonnage,null,'the exercise chart retains its original load semantics');
- assert.deepEqual(incomplete.issues,[{date:third.date,exercise:historical,reason:'convention'}]);
+ assert.equal(incomplete.issues.length,1);
+ const [issue]=incomplete.issues;
+ assert.equal(issue.date,third.date);
+ assert.equal(issue.exercise,historical);
+ assert.equal(issue.reason,'convention');
+ assert.deepEqual(issue.history,{type:third.type,seq:third.seq,source:'snapshot',version:PLAN_ID,hasSnapshotRef:true});
+ assert.deepEqual(issue.detail,{exerciseId:unknown.exerciseId,positionId:unknown.journalPositionId});
  assert.deepEqual([incomplete.sets,incomplete.reps],[1,8]);
  assert.equal(incomplete.delta.tonnage,null);
  assert.equal(incomplete.delta.tonnagePerSet,null);

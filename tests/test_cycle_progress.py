@@ -133,11 +133,26 @@ class CycleProgress(BrowserHarness):
         expect(summary).not_to_contain_text('Struktura porównywalna')
         issues = summary.locator('.weekly-issues')
         issues.locator('summary').tap()
-        expect(issues.locator('li').filter(has_text='28.12')).to_have_count(6)
+        session = issues.locator('[data-stats-session]').filter(has_text='PUSH A · 2026-12-28 · sesja nr 7')
+        expect(session.locator('li')).to_have_count(6)
+        expect(session).to_contain_text('Plan zapisany przy sesji')
+        expect(session).to_contain_text('brak wyniku i jawnego pominięcia')
+        expect(session).to_contain_text('pozycja v2-owner-2026-10-22:PUSH-A-4-CHEST-PRESS')
         expect(issues.locator('summary')).to_have_text('Brak wyników zaplanowanych ćwiczeń')
         expect(summary.locator('[data-cycle-metric=tonnagePerSet]')).to_contain_text('8/8 zapisanych serii')
         expect(summary.locator('.cycle-meta')).to_contain_text('Cykl 2 (Brak wyników zaplanowanych ćwiczeń)')
         expect(summary.locator('.cycle-meta')).to_contain_text('Cykl 1 (Brak wyników zaplanowanych ćwiczeń)')
+
+        cycle_chart = self.page.locator('[data-cycle-chart]')
+        for mode, value, mark in (
+            ('tonnage', '≥ 4\xa0400 kg', 'circle'),
+            ('tonnagePerSet', '550 kg', 'circle'),
+            ('sets', '≥ 8', 'rect'),
+            ('reps', '≥ 80', 'rect'),
+        ):
+            cycle_chart.locator(f'[data-cycle-mode={mode}]').tap()
+            expect(cycle_chart.get_by_role('status')).to_contain_text(value)
+            expect(cycle_chart.locator(f'svg {mark}')).to_have_count(2)
 
         partial_history = self.state()
         self.page.locator('[data-stats-view=weekly]').tap()
@@ -150,11 +165,17 @@ class CycleProgress(BrowserHarness):
         expect(details).to_contain_text('Wybrany tydzień (Brak wyników zaplanowanych ćwiczeń)')
         expect(details).to_contain_text('Poprzedni tydzień (Brak wyników zaplanowanych ćwiczeń)')
 
-        weekly_chart.locator('[data-weekly-mode=sets]').tap()
-        expect(weekly_chart.locator('svg rect')).to_have_count(5)
-        expect(details).to_contain_text('≥ 6')
-        expect(details).to_contain_text('Zapisane serie · zakres niepełny')
-        expect(self.page.locator('[data-weekly-metric=sets] strong')).to_have_text('≥ 6')
+        for mode, value, key, mark in (
+            ('tonnage', '≥ 3\xa0300 kg', 'tonnage', 'circle'),
+            ('tonnagePerSet', '550 kg', 'tonnagePerSet', 'circle'),
+            ('sets', '≥ 6', 'sets', 'rect'),
+            ('reps', '≥ 60', 'reps', 'rect'),
+        ):
+            weekly_chart.locator(f'[data-weekly-mode={mode}]').tap()
+            expect(weekly_chart.locator(f'svg {mark}')).to_have_count(5)
+            expect(details).to_contain_text(value)
+            expect(self.page.locator(f'[data-weekly-metric={key}] strong')).to_have_text(value)
+        expect(details).to_contain_text('Zapisane powtórzenia · zakres niepełny')
         self.assertTrue(self.page.evaluate('document.documentElement.scrollWidth <= innerWidth'))
         self.assertEqual(self.state(), partial_history)
 

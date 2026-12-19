@@ -210,6 +210,7 @@ button:focus-visible,summary:focus-visible{outline:2px solid #39ff74;outline-off
 .weekly-issues summary,.weekly-method summary{cursor:pointer;padding:5px 0}
 .weekly-issues ul{margin:4px 0;padding-left:22px}
 .weekly-issues li{margin:5px 0}
+.weekly-issues [data-stats-session]{overflow-wrap:anywhere}
 .stats-view-switch{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:0 0 12px}
 .stats-view-switch .btn{min-height:44px;font-weight:700}
 .cycle-types,.cycle-meta{margin:6px 0 0}
