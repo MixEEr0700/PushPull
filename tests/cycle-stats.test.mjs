@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {cycleStats,weeklyStats,UNASSIGNED} from '../model/plan-overview.mjs';
+import {cycleStats,weeklyStats,cumulativeProgress,UNASSIGNED} from '../model/plan-overview.mjs';
 import {initialize,startSession,recordEntry} from '../model/journal.mjs';
 import {activate,views,PLAN_ID} from '../model/v2-plan.mjs';
 import {newPerformance,flatten} from '../model/performance.mjs';
@@ -555,4 +555,78 @@ test('FIX-02 POSITIVE: identical performed exercises with verified structure all
  assert.deepEqual(r.completed[1].incomparableReasons,[]);
  assert.ok(Math.abs(r.completed[1].delta.tonnage.percent-25)<1e-9);
  assert.ok(Math.abs(r.completed[1].delta.tonnagePerSet.percent-25)<1e-9);
+});
+
+test('FIX-07: cumulativeProgress calculates 0% -> 2% -> 3.02% for 100000 -> 102000 -> 103020 kg',()=>{
+ const mk=(id,tonnage,reasons=[])=>({
+  id,complete:true,hasRepeats:false,structureVerified:true,hasInvalidData:false,
+  unverifiedCompleteness:false,missing:{tonnage:0},incomparableReasons:reasons,tonnage
+ });
+ const series=cumulativeProgress([
+  mk('cycle-1',100000),
+  mk('cycle-2',102000),
+  mk('cycle-3',103020)
+ ],{scope:'cycle'});
+ assert.deepEqual(series.map(p=>[p.id,Number(p.value.toFixed(6)),p.isBase,p.join]),[
+  ['cycle-1',0,true,false],
+  ['cycle-2',2,false,true],
+  ['cycle-3',3.02,false,true]
+ ]);
+});
+
+test('FIX-07: cumulativeProgress handles regression, zero base, incomplete cycles, and structure change breaks',()=>{
+ const mk=(id,tonnage,opts={})=>({
+  id,complete:true,hasRepeats:false,structureVerified:true,hasInvalidData:false,
+  unverifiedCompleteness:false,missing:{tonnage:0},incomparableReasons:[],tonnage,...opts
+ });
+ // Regression drops below 0%
+ const reg=cumulativeProgress([mk('c1',100000),mk('c2',105000),mk('c3',98000)],{scope:'cycle'});
+ assert.deepEqual(reg.map(p=>Number(p.value.toFixed(6))),[0,5,-2]);
+ assert.deepEqual(reg.map(p=>p.join),[false,true,true]);
+
+ // Zero base skipped until first nonzero comparable period
+ const zero=cumulativeProgress([mk('c1',0),mk('c2',100000,{incomparableReasons:['zero-base']}),mk('c3',110000)],{scope:'cycle'});
+ assert.equal(zero[0].value,null);
+ assert.equal(zero[0].reason,'zero-base');
+ assert.equal(zero[1].value,0);
+ assert.equal(zero[1].isBase,true);
+ assert.equal(zero[1].join,false);
+ assert.ok(Math.abs(zero[2].value-10)<1e-9);
+ assert.equal(zero[2].join,true);
+
+ // Incomplete cycle excluded and never linked
+ const inc=cumulativeProgress([mk('c1',100000),mk('inc',50000,{complete:false}),mk('c2',102000)],{scope:'cycle'});
+ assert.equal(inc[1].value,null);
+ assert.equal(inc[1].join,false);
+ assert.equal(inc[2].join,false);
+
+ // Structure change breaks the line (join: false) and resets baseline to 0%
+ const changed=cumulativeProgress([
+  mk('c1',100000),
+  mk('c2',102000),
+  mk('c3',80000,{incomparableReasons:['structure-changed']}),
+  mk('c4',84000)
+ ],{scope:'cycle'});
+ assert.deepEqual(changed.map(p=>[Number(p.value.toFixed(6)),p.isBase,p.join]),[
+  [0,true,false],
+  [2,false,true],
+  [0,true,false],
+  [5,false,true]
+ ]);
+
+ // Weekly scope: inProgress week cannot become baseline; missing week breaks line
+ const w=[
+  {id:'w1',partial:true,inProgress:true,missing:{tonnage:0},tonnage:5000},
+  {id:'w2',partial:false,inProgress:false,missing:{tonnage:0},tonnage:10000},
+  {id:'w3',partial:false,inProgress:false,missing:{tonnage:1},tonnage:8000},
+  {id:'w4',partial:false,inProgress:false,missing:{tonnage:0},tonnage:12000}
+ ];
+ const ws=cumulativeProgress(w,{scope:'weekly'});
+ assert.equal(ws[0].value,null);
+ assert.equal(ws[1].value,0);
+ assert.equal(ws[1].isBase,true);
+ assert.equal(ws[2].value,null);
+ assert.equal(ws[3].join,false);
+ assert.equal(ws[3].isBase,true);
+ assert.equal(ws[3].value,0);
 });

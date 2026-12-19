@@ -492,3 +492,55 @@ export function cycleStats(data,planId,{from,to,today=warsawDate(),catalog=null}
  const missing=Object.fromEntries(METRICS.map(k=>[k,completed.reduce((n,c)=>n+c.missing[k],0)]));
  return {unitOrder,targetUnits:targetCount,from:qualifying[0]?.date??boundTo,to:boundTo,rows,completed,incomplete,activeIncomplete,totals,missing,invalidDates};
 }
+
+/** Derived cumulative volume progress series relative to the first comparable
+ * nonzero period (0%). Breaks the line across incomparable periods, missing
+ * tonnage, or structural/convention changes. Never mutates source records.
+ */
+export function cumulativeProgress(rows,{scope='cycle'}={}){
+ const weekly=scope==='weekly';
+ let base=null,previous=null,previousValue=null;
+ return rows.map(row=>{
+  const partial=weekly&&row.partial&&!row.inProgress;
+  const valid=weekly
+   ? !partial&&!row.missing.tonnage&&row.tonnage!==null
+   : row.complete&&!row.hasRepeats&&row.structureVerified&&!row.hasInvalidData&&!row.unverifiedCompleteness&&!row.missing.tonnage&&row.tonnage!==null;
+  if(!valid){
+   previous=row;
+   previousValue=null;
+   return {id:row.id,value:null,baseId:null,baseTonnage:null,isBase:false,join:false,reason:row.missing.tonnage?'missing':'incomparable'};
+  }
+  const canStartBase=row.tonnage>0&&(!weekly||!row.inProgress);
+  if(!base){
+   if(!canStartBase){
+    previous=row;
+    previousValue=null;
+    return {id:row.id,value:null,baseId:null,baseTonnage:null,isBase:false,join:false,reason:row.tonnage===0?'zero-base':'in-progress'};
+   }
+   base=row;
+   previous=row;
+   previousValue=0;
+   return {id:row.id,value:0,baseId:base.id,baseTonnage:base.tonnage,isBase:true,join:false,reason:null};
+  }
+  const comparableWithPrev=weekly
+   ? previous&&!previous.missing.tonnage&&(!previous.partial)
+   : previous&&!row.incomparableReasons.some(r=>r!=='zero-base');
+  if(!comparableWithPrev){
+   if(!canStartBase){
+    base=null;
+    previous=row;
+    previousValue=null;
+    return {id:row.id,value:null,baseId:null,baseTonnage:null,isBase:false,join:false,reason:'incomparable'};
+   }
+   base=row;
+   previous=row;
+   previousValue=0;
+   return {id:row.id,value:0,baseId:base.id,baseTonnage:base.tonnage,isBase:true,join:false,reason:'reset'};
+  }
+  const value=100*(row.tonnage/base.tonnage-1);
+  const join=previousValue!==null;
+  previous=row;
+  previousValue=value;
+  return {id:row.id,value,baseId:base.id,baseTonnage:base.tonnage,isBase:false,join,reason:null};
+ });
+}

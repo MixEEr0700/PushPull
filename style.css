@@ -177,6 +177,7 @@ button:focus-visible,summary:focus-visible{outline:2px solid #39ff74;outline-off
 .weekly-track svg{position:absolute;top:0;left:0;width:100%;height:150px;pointer-events:none;overflow:visible}
 .weekly-line,.weekly-grid,.weekly-zero,.weekly-gap{vector-effect:non-scaling-stroke}
 .weekly-line{stroke:#739583;stroke-width:1.8}
+.weekly-line-progress{stroke:var(--weekly-up);stroke-width:2}
 .weekly-line-ongoing{stroke:var(--weekly-current);stroke-dasharray:5 4}
 .weekly-page .weekly-ongoing{color:var(--weekly-current);fill:var(--weekly-current)}
 .weekly-grid{stroke:var(--weekly-rule)}

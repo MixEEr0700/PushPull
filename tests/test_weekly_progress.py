@@ -72,9 +72,11 @@ class WeeklyProgress(BrowserHarness):
         expect(history).to_be_hidden()
         expect(chart.locator('[data-weekly-mode=progress]')).to_have_attribute('aria-pressed', 'true')
         expect(chart.locator('svg .weekly-zero')).to_have_count(1)
-        expect(chart.locator('svg rect.weekly-up')).to_have_count(3)
-        expect(chart.locator('svg rect.weekly-neutral')).to_have_count(1)
-        expect(chart.locator('svg rect.weekly-down')).to_have_count(1)
+        expect(chart.locator('svg .weekly-line-progress')).to_have_count(6)
+        expect(chart.locator('svg .weekly-line-ongoing')).to_have_count(1)
+        expect(chart.locator('svg circle.weekly-up')).to_have_count(7)
+        expect(chart.locator('svg circle.weekly-ongoing')).to_have_count(1)
+        expect(chart.locator('svg rect')).to_have_count(0)
         expect(chart.locator('[data-weekly-point]')).to_have_count(8)
         expect(chart.locator('[data-weekly-range]')).to_have_value('24')
         expect(chart.locator('[data-weekly-window-label]')).to_have_text('Tygodnie 25–32')
@@ -110,7 +112,7 @@ class WeeklyProgress(BrowserHarness):
         expect(current_point).to_be_visible()
         for mode, value, change in (
             ('tonnage', '14\xa0400 kg', '+12,5%'),
-            ('progress', '+12,5%', '+12,5%'),
+            ('progress', '+80%', '+80%'),
             ('tonnagePerSet', '900 kg', '+40,6%'),
             ('sets', '16', '−20%'),
             ('reps', '160', '−20%'),
@@ -120,7 +122,7 @@ class WeeklyProgress(BrowserHarness):
             expect(tiles.locator('strong')).to_have_text(['14\xa0400 kg', '900 kg', '16', '160'])
             expect(chart.get_by_role('status')).to_contain_text(value)
             expect(chart.get_by_role('status')).to_contain_text(change+' (tymczasowo)')
-            if mode in ('tonnage','tonnagePerSet'):
+            if mode in ('tonnage','tonnagePerSet','progress'):
                 expect(chart.locator('svg circle.weekly-ongoing')).to_have_count(1)
                 expect(chart.locator('svg .weekly-line-ongoing')).to_have_count(1)
                 if mode == 'tonnage':
@@ -140,8 +142,7 @@ class WeeklyProgress(BrowserHarness):
         expect(tiles.locator('strong')).to_have_text(['0 kg', '—', '0', '0'])
 
         chart.locator('[data-weekly-point="2026-W47"]').tap()
-        expect(chart.get_by_role('status')).to_contain_text('+9\xa0000 kg (od zera)')
-        expect(chart.get_by_role('status')).to_contain_text('Tonaż poprzedniego tygodnia wynosi 0 kg')
+        expect(chart.get_by_role('status')).to_contain_text('Skumulowana zmiana względem bazy')
         expect(self.page.locator('[data-weekly-metric=tonnage] span')).to_have_text('+9\xa0000 kg (od zera)')
         chart.locator('[data-weekly-point="2026-W46"]').tap()
 
