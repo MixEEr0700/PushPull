@@ -22,6 +22,8 @@ Serwer nasłuchuje lokalnie; nie aktywuje hostingu HTTPS. Każde wydanie budowa�
 
 ## Dokumentacja
 
+- [Statystyki progresji według cykli treningowych](docs/CYCLE_STATS.md): domyślny widok **Cykle**, przełącznik **Cykle / Tygodnie**, metodologia identyfikacji cykli, nieukończone fragmenty i testy.
+
 - [Szybki rozruch na bazie etapu C](docs/FAST_START_ISSUE_82.md): pomiary etapów, odroczony audyt raw, integralność grafu live i bezpieczna aktualizacja root.
 
 - [Zapis przyrostowy IndexedDB v2 — Issue #82](docs/INCREMENTAL_WRITE_STAGE_C.md): integracja z Matrix, aktualizacja z checkpointem, rzeczywisty strict complete oraz syntetyczne pomiary przed/po. Osobne etapy [A](docs/INCREMENTAL_WRITE_STAGE_A.md) i [B](docs/INCREMENTAL_WRITE_STAGE_B.md); odbiór na fizycznym Androidzie pozostaje osobny.

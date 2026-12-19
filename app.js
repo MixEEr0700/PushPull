@@ -28,7 +28,7 @@ let recoveryError=database.error;
 let data=database.value||fresh();
 const [journal,v2,rich,performanceAPI,planImport,overview]=await startupModules;
 let journalAPI=data.trainingJournal?journal:null;
-let dataView='data',selectedPlanId=null,weeklyPlanId=null,weeklyWeek=null,weeklyMetric='progress',weeklyStart=null,weeklyReport=null,planCandidate=null,planError='';
+let dataView='data',selectedPlanId=null,statsView='cycles',weeklyPlanId=null,weeklyWeek=null,weeklyMetric='progress',weeklyStart=null,weeklyReport=null,cycleId=null,cycleMetric='progress',cycleStart=null,cycleReport=null,planCandidate=null,planError='';
 let switchPlans=false,switchPlanId=null;
 const exercisePlanFilters=new Map();
 let overviewRevision=null,overviewCatalog=null;
@@ -633,15 +633,331 @@ function weeklySummary(week){
  ${week&&!week.workouts?'<p class="hint">Brak treningów w tym tygodniu.</p>':''}${week?weeklyIssues(week):''}`;
 }
 
+function statsModeSwitch(){
+ return `<div class="stats-view-switch" role="group" aria-label="Widok statystyk">
+  <button class="btn" type="button" data-stats-view="cycles" aria-pressed="${statsView==='cycles'}">Cykle</button>
+  <button class="btn" type="button" data-stats-view="weekly" aria-pressed="${statsView==='weekly'}">Tygodnie</button>
+ </div>`;
+}
+
+const cycleTiles=[['tonnage','Tonaż cyklu','kg'],['tonnagePerSet','Tonaż na serię','kg'],['sets','Liczba serii',''],['reps','Liczba powtórzeń','']];
+const cycleReasons={
+ 'repeated-session':'powtórzony typ sesji',
+ 'unverified-structure':'niepotwierdzona struktura planu / brak snapshotu',
+ 'structure-changed':'zmiana planu, ćwiczeń lub liczby serii',
+ 'different-exercises':'różny zestaw wykonanych lub pominiętych ćwiczeń',
+ 'missing-data':'brak pełnych wyników',
+ 'zero-base':'zerowy tonaż w cyklu bazowym'
+};
+const cycleIncomparable=cycle=>cycle.incomparableReasons.some(r=>r==='repeated-session'||r==='unverified-structure'||r==='structure-changed'||r==='different-exercises'||r==='missing-data');
+const cycleLabel=cycle=>cycle.complete?'Cykl '+cycle.number:'Nieukończony cykl';
+const cycleDates=cycle=>weeklyDates(cycle);
+const cycleProgressCount=cycle=>`${cycle.uniqueUnits}/${cycle.targetUnits} ${weeklyCountLabels.workouts[weeklyPlural.select(cycle.targetUnits)]}`;
+const cycleWorkoutNote=cycle=>{
+ if(!cycle.complete)return cycleProgressCount(cycle)+(cycle.startedMidCycle?' · start w środku cyklu':'');
+ return cycle.hasRepeats?`${weekCount(cycle,'workouts')} (${cycle.uniqueUnits}/${cycle.targetUnits} · powtórzono: ${cycle.repeatedTypes.join(', ')})`:cycleProgressCount(cycle);
+};
+const cycleDelta=(cycle,key)=>cycle?.complete&&!cycle.isBaseline&&cycle.comparable?cycle.delta?.[key]?.percent??null:null;
+const cycleChartKey=()=>cycleMetric==='progress'?'tonnage':cycleMetric;
+const cycleChartUnit=()=>cycleChartKey()==='tonnage'||cycleChartKey()==='tonnagePerSet'?'kg':'';
+const isCycleLine=()=>cycleMetric==='tonnage'||cycleMetric==='tonnagePerSet';
+const cycleChangeText=(cycle,key)=>{
+ if(!cycle)return '—';
+ if(!cycle.complete)return 'Nieukończony';
+ if(cycle.isBaseline)return 'Cykl bazowy';
+ if(cycleIncomparable(cycle))return 'Nieporównywalny';
+ const d=cycle.delta?.[key];
+ if(!d||d.percent===null){
+  if(d&&key==='tonnage'&&cycle.incomparableReasons.includes('zero-base'))return 'Brak bazy (0 kg)';
+  return '—';
+ }
+ return weekPercent(d.percent);
+};
+const cycleTone=(cycle,change)=>!cycle?.complete?'ongoing':!cycle.isBaseline&&cycle.comparable?weekTone(change):'neutral';
+const cycleChartValue=cycle=>cycleMetric==='progress'?cycleChangeText(cycle,'tonnage'):weekValue(cycle,cycleChartKey(),cycleChartUnit());
+const cycleMetaNotes=cycle=>{
+ const notes=[];
+ if(cycle.isBaseline)notes.push('Cykl bazowy (bez % progresu)');
+ if(cycle.manualOrder)notes.push('Zmieniona kolejność');
+ if(cycle.incomparableReasons.length){
+  notes.push('Nieporównywalny: '+cycle.incomparableReasons.map(r=>cycleReasons[r]??r).join(', '));
+ }
+ return notes;
+};
+
+function cycleIncompleteCard(cycle){
+ if(!cycle)return '';
+ const types=cycle.types.join(' → ');
+ return `<section class="card weekly-current cycle-incomplete" aria-labelledby="cycle-current-title">
+  <div class="weekly-heading"><h2 id="cycle-current-title">Nieukończony cykl</h2><span>${cycleProgressCount(cycle)}</span></div>
+  <div class="weekly-date">${cycleDates(cycle)}${cycle.startedMidCycle?' · start w środku cyklu':''}</div>
+  <div class="weekly-current-total"><strong>${weekValue(cycle,'tonnage','kg')}</strong><span>${weekCount(cycle,'workouts')} · ${weekCount(cycle,'sets')}</span></div>
+  <p class="hint cycle-types">${esc(types)}</p>
+  <p class="hint">Nieukończony cykl nie jest uwzględniany w porównaniach zakończonych cykli.</p>
+  ${weeklyIssues(cycle)}
+ </section>`;
+}
+
+function cycleSummary(cycle){
+ if(!cycle){
+  return `<div class="weekly-heading"><h2 id="cycle-summary-title">Brak pełnych cykli</h2></div>
+  <div class="weekly-date">Ukończ pełny cykl (${esc((cycleReport?.unitOrder??['PUSH A','PULL A','PUSH B','PULL B']).join(' → '))}), aby zobaczyć statystyki porównawcze.</div>
+  <div class="stat-grid">${cycleTiles.map(([key,label])=>`<div class="stat-tile weekly-tile" data-cycle-metric="${key}"><small>${label}</small><strong>—</strong><span class="weekly-neutral">—</span></div>`).join('')}</div>`;
+ }
+ const latest=cycleReport.completed.at(-1);
+ const title=cycle===latest?'Ostatni pełny cykl':'Wybrany cykl';
+ const notes=cycleMetaNotes(cycle);
+ return `<div class="weekly-heading"><h2 id="cycle-summary-title">${title}</h2><span>${cycleLabel(cycle)}</span></div>
+ <div class="weekly-date">${cycleDates(cycle)} · ${cycleWorkoutNote(cycle)} · ${cycle.durationDays} ${cycle.durationDays===1?'dzień':'dni'}</div>
+ <div class="stat-grid">${cycleTiles.map(([key,label,unit])=>{
+  const change=cycleDelta(cycle,key);
+  return `<div class="stat-tile weekly-tile" data-cycle-metric="${key}"><small>${label}</small><strong>${weekValue(cycle,key,unit)}</strong><span class="weekly-${cycleTone(cycle,change)}">${cycleChangeText(cycle,key)}</span></div>`;
+ }).join('')}</div>
+ ${notes.length?`<p class="hint cycle-meta">${esc(notes.join(' · '))}</p>`:''}
+ ${weeklyIssues(cycle)}`;
+}
+
+function cycleChartMetric(cycle){
+ const key=cycleChartKey();
+ if(cycleMetric==='progress')return cycleDelta(cycle,key);
+ if(cycle.missing[key])return null;
+ return cycle[key];
+}
+
+function cycleChartDetail(cycle){
+ if(!cycle)return '<p class="hint">Brak zakończonych cykli w historii.</p>';
+ const key=cycleChartKey(),change=cycleDelta(cycle,key),progress=cycleMetric==='progress';
+ const notes=cycleMetaNotes(cycle);
+ const comparison=cycle.isBaseline?'Cykl bazowy · bez procentowego progresu':
+  cycleIncomparable(cycle)?'Nieporównywalny z poprzednim pełnym cyklem':
+  change===null?'Brak porównania z poprzednim pełnym cyklem':
+  progress?'Względem poprzedniego pełnego cyklu':weekPercent(change);
+ return `<div class="weekly-detail-row"><span><strong>${cycleLabel(cycle)}</strong> · ${cycleDates(cycle)}</span><strong class="weekly-${cycleTone(cycle,change)}">${cycleChartValue(cycle)}</strong></div>
+ <div class="weekly-detail-row"><span>${cycleWorkoutNote(cycle)} · ${weekCount(cycle,'sets')}</span><span>${comparison}</span></div>
+ ${notes.length?`<div class="weekly-no-workouts">${esc(notes.join(' · '))}</div>`:''}`;
+}
+
+function cycleScale(values,line){
+ let low=Infinity,high=-Infinity;
+ for(const value of values){if(value===null)continue;low=Math.min(low,value);high=Math.max(high,value);}
+ if(low===Infinity){low=0;high=1;}
+ if(line){
+  const padding=(high-low||Math.max(1,high*.02))*.15;
+  low=Math.max(0,low-padding);
+  high+=padding;
+ }else{
+  low=Math.min(0,low);
+  high=Math.max(0,high);
+  if(low===high)high=1;
+ }
+ const interval=(high-low)/5,magnitude=10**Math.floor(Math.log10(interval));
+ const step=Math.max(cycleMetric==='sets'||cycleMetric==='reps'?1:0,magnitude*([1,2,5,10].find(factor=>factor*magnitude>=interval)??10));
+ const first=Math.floor(low/step),last=Math.ceil(high/step);
+ return Array.from({length:last-first+1},(_,i)=>Number(((first+i)*step).toPrecision(12)));
+}
+
+function cyclePlot(cycles){
+ if(!cycles.length)return '<p class="hint">Brak zakończonych cykli do wyświetlenia na wykresie.</p>';
+ const progress=cycleMetric==='progress',line=isCycleLine(),values=cycles.map(cycleChartMetric);
+ const ticks=cycleScale(values,line),min=ticks[0],max=ticks.at(-1);
+ const height=150,top=10,bottom=136,slot=40,width=slot*cycles.length;
+ const y=value=>bottom-(value-min)/(max-min)*(bottom-top);
+ const x=i=>(i+0.5)*slot;
+ const axisNumber=new Intl.NumberFormat('pl-PL',{maximumFractionDigits:Math.min(8,Math.max(1,-Math.floor(Math.log10(ticks[1]-min)))),useGrouping:'always'});
+ const axisLabel=value=>axisNumber.format(value)+(progress?'%':'');
+ const marks=values.map((value,i)=>{
+  const cycle=cycles[i],key=cycleChartKey(),tone=cycleTone(cycle,cycleDelta(cycle,key));
+  if(value===null){
+   if(cycle.missing[key]||cycle.incomparableReasons.length)return `<path class="weekly-gap" d="M${x(i)-3} ${bottom-2}l6 -6m-6 0l6 6"/>`;
+   return '';
+  }
+  if(!line){
+   const zero=y(0),barHeight=Math.max(3,Math.abs(y(value)-zero));
+   return `<rect class="weekly-${tone}" x="${x(i)-9}" y="${value<0?zero:zero-barHeight}" width="18" height="${barHeight}" rx="2"/>`;
+  }
+  const previous=values[i-1],split=i>0&&!cycle.comparable;
+  return `${previous!=null&&!split?`<line class="weekly-line" x1="${x(i-1)}" x2="${x(i)}" y1="${y(previous)}" y2="${y(value)}"/>`:''}<circle class="weekly-${tone}" cx="${x(i)}" cy="${y(value)}" r="4.5"/>`;
+ }).join('');
+ const selection=cycles.find(c=>c.id===cycleId);
+ return `<div class="weekly-plot">
+  <div class="weekly-axis" aria-hidden="true">${ticks.map(value=>`<span style="top:${y(value)}px">${axisLabel(value)}</span>`).join('')}</div>
+  <div class="weekly-swipe" data-cycle-swipe><div class="weekly-track" style="--weeks:${cycles.length}">
+   <svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-hidden="true">
+    ${ticks.map(value=>`<line class="${value===0&&!line?'weekly-zero':'weekly-grid'}" x2="${width}" y1="${y(value)}" y2="${y(value)}"/>`).join('')}${marks}
+   </svg>
+   <div class="weekly-week-buttons">${cycles.map(c=>`<button type="button" class="weekly-week-button" data-cycle-point="${c.id}" aria-pressed="${c===selection}" aria-label="${cycleLabel(c)}, ${cycleDates(c)}, ${cycleChartValue(c)}"><span>Cykl ${c.number}</span><small>${weeklyDate(c.to)}</small></button>`).join('')}</div>
+  </div></div>
+ </div>`;
+}
+
+const cycleWindowSize=8;
+const cycleLastStart=()=>Math.max(0,cycleReport.completed.length-cycleWindowSize);
+const cycleWindowStart=()=>Math.min(cycleStart??cycleLastStart(),cycleLastStart());
+const cycleWindowLabel=cycles=>!cycles.length?'Brak cykli':cycles.length===1?cycleLabel(cycles[0]):`Cykle ${cycles[0].number}–${cycles.at(-1).number}`;
+
+function visibleCycles(){
+ const start=cycleWindowStart(),cycles=cycleReport.completed.slice(start,start+cycleWindowSize);
+ if(!cycles.some(c=>c.id===cycleId))cycleId=cycles.at(-1)?.id??null;
+ return cycles;
+}
+
+function cycleChart(cycles){
+ const start=cycleWindowStart(),end=cycleLastStart(),label=cycleWindowLabel(cycles);
+ return `<div class="weekly-switch" role="group" aria-label="Wskaźnik wykresu cykli">${Object.entries(weeklyModes).map(([id,name])=>`<button class="btn" type="button" data-cycle-mode="${id}" aria-pressed="${id===cycleMetric}">${name}</button>`).join('')}</div>
+ <div data-cycle-plot>${cyclePlot(cycles)}</div>
+ <div class="weekly-window">
+  <span data-cycle-window-label>${label}</span>
+  ${end>0?`<div class="weekly-window-controls" role="group" aria-label="Przesuwanie historii cykli">
+   <button class="btn" type="button" data-cycle-shift="-8" aria-label="Osiem cykli wstecz" ${start===0?'disabled':''}>←</button>
+   <input type="range" min="0" max="${end}" step="1" value="${start}" aria-label="Zakres cykli" aria-valuetext="${label}" data-cycle-range>
+   <button class="btn" type="button" data-cycle-shift="8" aria-label="Osiem cykli naprzód" ${start===end?'disabled':''}>→</button>
+  </div><button class="btn weekly-latest" type="button" data-cycle-latest ${start===end?'disabled':''}>Najnowsze cykle</button>`:''}
+ </div>
+ <div class="weekly-detail" data-cycle-detail role="status">${cycleChartDetail(cycles.find(c=>c.id===cycleId))}</div>`;
+}
+
+function cycleHistory(cycles){
+ const progress=cycleMetric==='progress',key=cycleChartKey();
+ const pastIncomplete=cycleReport.incomplete.filter(c=>c!==cycleReport.activeIncomplete);
+ const completedHtml=cycles.length?`${progress?'<p class="hint">Zmiana tonażu względem poprzedniego pełnego cyklu</p>':''}
+  ${[...cycles].reverse().map(c=>{
+   const change=cycleDelta(c,key),notes=cycleMetaNotes(c);
+   return `<article class="weekly-history-row" data-cycle="${c.id}">
+    <div class="weekly-detail-row"><span><strong>${cycleLabel(c)}</strong> · ${cycleDates(c)}</span><strong class="weekly-${cycleTone(c,change)}">${cycleChartValue(c)}</strong></div>
+    <div class="weekly-detail-row"><span>${cycleWorkoutNote(c)} · ${weekCount(c,'sets')} · ${c.durationDays} ${c.durationDays===1?'dzień':'dni'}</span>${progress?'':`<span class="weekly-${cycleTone(c,change)}" aria-label="Zmiana względem poprzedniego pełnego cyklu">${cycleChangeText(c,key)}</span>`}</div>
+    ${notes.length?`<div class="weekly-no-workouts">${esc(notes.join(' · '))}</div>`:''}
+    ${c.unknownConvention?'<div class="weekly-no-workouts">Starsze serie · zapisane kg</div>':''}${weeklyIssues(c)}
+   </article>`;
+  }).join('')}`:'<p class="hint">Brak zakończonych cykli w historii.</p>';
+ const incompleteHtml=pastIncomplete.length?`<div class="cycle-incomplete-history"><h3>Nieukończone fragmenty</h3><p class="hint">Pominięte w porównaniach zakończonych cykli.</p>${[...pastIncomplete].reverse().map(c=>`<article class="weekly-history-row cycle-incomplete-row" data-cycle-incomplete="${c.id}">
+  <div class="weekly-detail-row"><span><strong>Nieukończony</strong> · ${cycleDates(c)}</span><strong class="weekly-ongoing">${cycleProgressCount(c)}</strong></div>
+  <div class="weekly-detail-row"><span>${esc(c.types.join(' → '))}</span><span>${weekValue(c,'tonnage','kg')} · ${weekCount(c,'sets')}</span></div>
+  ${c.startedMidCycle?'<div class="weekly-no-workouts">Start w środku cyklu</div>':''}${weeklyIssues(c)}
+ </article>`).join('')}</div>`:'';
+ return completedHtml+incompleteHtml;
+}
+
+function refreshCycleWindow(){
+ const cycles=visibleCycles(),cycle=cycles.find(c=>c.id===cycleId);
+ const plotEl=$('[data-cycle-plot]');if(!plotEl)return;
+ plotEl.innerHTML=cyclePlot(cycles);
+ $('[data-cycle-detail]').innerHTML=cycleChartDetail(cycle);
+ $('[data-cycle-history]').innerHTML=cycleHistory(cycles);
+ $('[data-cycle-summary]').innerHTML=cycleSummary(cycle);
+ const label=cycleWindowLabel(cycles),start=cycleWindowStart(),end=cycleLastStart();
+ $('[data-cycle-window-label]').textContent=label;
+ const slider=$('[data-cycle-range]');
+ if(slider){
+  slider.value=start;
+  slider.setAttribute('aria-valuetext',label);
+  $('[data-cycle-shift="-8"]').disabled=start===0;
+  $('[data-cycle-shift="8"]').disabled=start===end;
+  $('[data-cycle-latest]').disabled=start===end;
+ }
+}
+
+function moveCycleWindow(target){
+ const end=cycleLastStart(),start=Math.min(end,Math.max(0,target));
+ if(start===cycleWindowStart())return;
+ cycleStart=start===end?null:start;
+ refreshCycleWindow();
+}
+
+function bindCycleControls(root){
+ let contact=null,suppressClick=false;
+ root.addEventListener('pointerdown',event=>{
+  const plot=event.target.closest('[data-cycle-swipe]');
+  if(!plot||!event.isPrimary)return;
+  suppressClick=false;
+  if(event.pointerType==='touch'||event.pointerType==='pen'){
+   contact={id:event.pointerId,x:event.clientX,y:event.clientY,width:plot.clientWidth,plot};
+  }
+ });
+ root.addEventListener('pointercancel',event=>{
+  if(contact?.id===event.pointerId)contact=null;
+ });
+ root.addEventListener('pointerup',event=>{
+  if(contact?.id!==event.pointerId)return;
+  const {x,y,width,plot}=contact;
+  contact=null;
+  if(!plot.isConnected)return;
+  const dx=event.clientX-x,dy=event.clientY-y;
+  if(Math.abs(dx)<28||Math.abs(dx)<Math.abs(dy)*1.3)return;
+  suppressClick=true;
+  const count=Math.max(1,Math.round(Math.abs(dx)/(width/cycleWindowSize)));
+  moveCycleWindow(cycleWindowStart()-Math.sign(dx)*count);
+ });
+ root.addEventListener('input',event=>{
+  if(event.target.matches('[data-cycle-range]'))moveCycleWindow(event.target.valueAsNumber);
+ });
+ root.addEventListener('click',event=>{
+  const mode=event.target.closest('[data-cycle-mode]'),point=event.target.closest('[data-cycle-point]');
+  const arrow=event.target.closest('[data-cycle-shift]'),latest=event.target.closest('[data-cycle-latest]');
+  const switchBtn=event.target.closest('[data-stats-view]');
+  if(switchBtn){
+   const next=switchBtn.dataset.statsView;
+   if(next!==statsView){statsView=next;render();}
+   return;
+  }
+  if(point){
+   if(suppressClick&&event.detail!==0){suppressClick=false;return;}
+   cycleId=point.dataset.cyclePoint;
+   const cycle=visibleCycles().find(c=>c.id===cycleId);
+   for(const button of $('[data-cycle-plot]').querySelectorAll('[data-cycle-point]'))button.setAttribute('aria-pressed',String(button===point));
+   $('[data-cycle-detail]').innerHTML=cycleChartDetail(cycle);
+   $('[data-cycle-summary]').innerHTML=cycleSummary(cycle);
+  }else if(mode){
+   cycleMetric=mode.dataset.cycleMode;
+   for(const button of $('[data-cycle-chart]').querySelectorAll('[data-cycle-mode]'))button.setAttribute('aria-pressed',String(button===mode));
+   refreshCycleWindow();
+  }else if(arrow||latest){
+   moveCycleWindow(latest?cycleLastStart():cycleWindowStart()+Number(arrow.dataset.cycleShift));
+   if((arrow??latest).disabled)$('[data-cycle-range]')?.focus({preventScroll:true});
+  }
+ });
+}
+
+function cycleScreenContent(all,plan,catalog){
+ cycleReport=overview.cycleStats(data,plan.id,{catalog});
+ const cycles=visibleCycles();
+ return `<div class="weekly-page">
+  <h1>Statystyki cykli</h1>
+  ${statsModeSwitch()}
+  <label class="weekly-plan">Plan<select id="weeklyPlan">${all.map(p=>`<option value="${esc(p.id)}" ${p.id===plan.id?'selected':''}>${esc(p.label)}${p.current?' · Aktualny plan':''}</option>`).join('')}</select></label>
+  <section class="card weekly-summary" data-cycle-summary aria-labelledby="cycle-summary-title">
+   ${cycleSummary(cycles.find(c=>c.id===cycleId))}
+  </section>
+  <section class="card weekly-chart" aria-labelledby="cycle-chart-title">
+   <h2 id="cycle-chart-title">Wykres cykli</h2><div data-cycle-chart>${cycleChart(cycles)}</div>
+  </section>
+  ${cycleIncompleteCard(cycleReport.activeIncomplete)}
+  <details class="card weekly-history">
+   <summary>Szczegółowa tabela cykli</summary>
+   <div data-cycle-history>${cycleHistory(cycles)}</div>
+  </details>
+  <details class="weekly-method"><summary>Jak liczymy cykle</summary>
+   <p class="hint">Pełny cykl obejmuje wszystkie jednostki rotacji planu (${esc(cycleReport.unitOrder.join(' → '))}), niezależnie od dat, tygodni, miesięcy i lat.</p>
+   <p class="hint">Pierwszy pełny cykl jest bazowy (bez procentowego progresu). Kolejne pełne cykle porównujemy wyłącznie z poprzednim pełnym cyklem. Nieukończone cykle i fragmenty ze środka cyklu prezentujemy osobno na pomarańczowo, bez udziału w porównaniach.</p>
+   <p class="hint">Powtórzone typy sesji, zmiany planu/ćwiczeń/liczby serii, brak pełnych wyników lub zerowa podstawa oznaczają cykl jako nieporównywalny — bez generowania mylących wartości procentowych.</p>
+   <p class="hint">Tonaż to zapisane obciążenie zewnętrzne × powtórzenia, bez masy ciała i masy sanek. ≥ oznacza znaną część wyniku. Kreska oznacza brak podstawy do obliczenia wskaźnika lub zmiany.</p>
+  </details>
+  ${cycleReport.invalidDates?'<p class="hint" role="status">Pominięto sesje z nieprawidłową datą.</p>':''}
+ </div>`;
+}
+
 function weeklyScreen(){
  const catalog=planCatalog(),all=overview.plans(data,catalog),plan=all.find(p=>p.id===weeklyPlanId)??all.find(p=>p.current);
  weeklyPlanId=plan.id;
+ if(statsView==='cycles'){
+  return `<button class="btn" data-view="data">‹ Dane</button>${cycleScreenContent(all,plan,catalog)}`;
+ }
  weeklyReport=overview.weeklyStats(data,plan.id,{catalog});
  weeklyReport.rows.forEach((week,index)=>{week.number=weeklyReport.totals.workouts?index+1:null;});
  const weeks=visibleWeeks(),current=weeklyReport.rows.at(-1),last=weeklyReport.rows.at(-2);
  return `<button class="btn" data-view="data">‹ Dane</button>
  <div class="weekly-page">
   <h1>Statystyki tygodniowe</h1>
+  ${statsModeSwitch()}
   <label class="weekly-plan">Plan<select id="weeklyPlan">${all.map(p=>`<option value="${esc(p.id)}" ${p.id===plan.id?'selected':''}>${esc(p.label)}${p.current?' · Aktualny plan':''}</option>`).join('')}</select></label>
   <section class="card weekly-summary" data-weekly-summary aria-labelledby="weekly-summary-title">
    ${weeklySummary(weeks.find(w=>w.id===weeklyWeek))}
@@ -841,7 +1157,7 @@ function drivePanel(){
  <details data-data-section="undo" ${undoOpen?'open':''}><summary class="btn">Punkty cofnięcia</summary><div class="stack spaced"><button class="btn" data-rescue-points>Pokaż punkty cofnięcia</button><div class="stack" data-rescue-points-list>${rescuePointsPanel()}</div><section><h3>Zachowane kopie ratunkowe</h3>${backupControls()}</section></div></details>
  <section><h3>Diagnostyka kopii</h3>${backupSizePanel()}</section><details data-technical ${technicalOpen?'open':''}><summary class="btn">Narzędzia techniczne</summary>${draftCollectorPanel()}${legacyJournalControls()}</details></div></details></div>`;
 }
-function settings(){if(dataView==='plans')return planScreen();if(dataView==='weekly')return weeklyScreen();return `<div class="eyebrow">DANE</div><h1>Dane i kopia zapasowa</h1><div class="card stack"><button class="btn" data-view="plans">Plany treningowe</button><button class="btn" data-view="weekly">Statystyki tygodniowe</button></div>${drivePanel()}${pwaInfo()}`;}
+function settings(){if(dataView==='plans')return planScreen();if(dataView==='weekly')return weeklyScreen();return `<div class="eyebrow">DANE</div><h1>Dane i kopia zapasowa</h1><div class="card stack"><button class="btn" data-view="plans">Plany treningowe</button><button class="btn" data-view="weekly">Statystyki</button></div>${drivePanel()}${pwaInfo()}`;}
 
 function importedPlanPanel(){
  const saved=data.trainingJournal?.importedPlans??[];
@@ -854,12 +1170,14 @@ function importedPlanPanel(){
 on('click',e=>{
  if(e.target.closest('[data-load-backups]'))render();
  const view=e.target.closest('[data-view]'),plan=e.target.closest('[data-select-plan]');
- if(view){switchPlans=false;switchPlanId=null;dataView=view.dataset.view;if(dataView==='weekly'){weeklyPlanId=null;weeklyWeek=null;weeklyMetric='progress';weeklyStart=null;}render();}
+ if(view){switchPlans=false;switchPlanId=null;dataView=view.dataset.view;if(dataView==='weekly'){statsView='cycles';weeklyPlanId=null;weeklyWeek=null;weeklyMetric='progress';weeklyStart=null;cycleId=null;cycleMetric='progress';cycleStart=null;}render();}
  if(plan){selectedPlanId=plan.dataset.selectPlan;render();}
 });
 bindWeeklyControls($('#app'));
+bindCycleControls($('#app'));
 function refreshWeeklyDate(){
- if(tab==='settings'&&dataView==='weekly'&&weeklyReport?.to!==overview.warsawDate()){
+ const report=statsView==='cycles'?cycleReport:weeklyReport;
+ if(tab==='settings'&&dataView==='weekly'&&report?.to!==overview.warsawDate()){
   const historyOpen=$('.weekly-history')?.open;
   render();
   if(historyOpen&&$('.weekly-history'))$('.weekly-history').open=true;
@@ -868,7 +1186,7 @@ function refreshWeeklyDate(){
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshWeeklyDate();});
 setInterval(refreshWeeklyDate,30000);
 on('click',e=>{if(e.target.closest('[data-plan-switch]')){switchPlans=true;switchPlanId=null;render();}if(e.target.closest('[data-switch-cancel]')){switchPlans=false;switchPlanId=null;render();}if(e.target.closest('[data-switch-preview]')&&switchPlanId){selectedPlanId=switchPlanId;render();document.querySelector('[data-selected-plan]').scrollIntoView({block:'start'});}});
-on('change',e=>{if(e.target.id==='switchPlanId'){switchPlanId=e.target.value||null;render();}if(e.target.id==='importedPlanId'){selectedPlanId=e.target.value;render();}if(e.target.id==='weeklyPlan'){weeklyPlanId=e.target.value;weeklyWeek=null;weeklyStart=null;render();$('#weeklyPlan')?.focus({preventScroll:true});}if(e.target.matches('[data-exercise-plan]')){exercisePlanFilters.set(e.target.dataset.exercisePlan,e.target.value);render();}});
+on('change',e=>{if(e.target.id==='switchPlanId'){switchPlanId=e.target.value||null;render();}if(e.target.id==='importedPlanId'){selectedPlanId=e.target.value;render();}if(e.target.id==='weeklyPlan'){weeklyPlanId=e.target.value;weeklyWeek=null;weeklyStart=null;cycleId=null;cycleStart=null;render();$('#weeklyPlan')?.focus({preventScroll:true});}if(e.target.matches('[data-exercise-plan]')){exercisePlanFilters.set(e.target.dataset.exercisePlan,e.target.value);render();}});
 async function commitPlan(next){await database.commit(next,{backupBefore:true});data=database.value;journalAPI=journal;}
 on('change',async e=>{if(e.target.id!=='planFile')return;planCandidate=null;planError='';const file=e.target.files[0];if(!file)return;try{const p=planImport.parsePlan(await file.text());planImport.previewPlan(data,p);planCandidate=p;}catch(error){planError=error.message;}render();});
 on('click',async e=>{

@@ -58,6 +58,7 @@ class WeeklyProgress(BrowserHarness):
         before = self.state()
         self.page.locator('[data-tab=settings]').tap()
         self.page.locator('[data-view=weekly]').tap()
+        self.page.locator('[data-stats-view=weekly]').tap()
         expect(self.page.locator('h1')).to_have_text('Statystyki tygodniowe')
         chart = self.page.locator('[data-weekly-chart]')
         history = self.page.locator('[data-weekly-history]')
@@ -204,6 +205,7 @@ class WeeklyProgress(BrowserHarness):
         self.assertEqual(self.state(), before)
         self.page.locator('[data-tab=settings]').tap()
         self.page.locator('[data-view=weekly]').tap()
+        self.page.locator('[data-stats-view=weekly]').tap()
         expect(chart.locator('[data-weekly-point="2026-W53"] span')).to_have_text('Tydz. 35')
         expect(chart.locator('[data-weekly-point="2027-W01"] span')).to_have_text('Tydz. 36')
         self.page.locator('.weekly-history > summary').tap()
@@ -258,6 +260,7 @@ class WeeklyProgress(BrowserHarness):
             self.page.reload()
             self.page.locator('[data-tab=settings]').tap()
             self.page.locator('[data-view=weekly]').tap()
+            self.page.locator('[data-stats-view=weekly]').tap()
             self.page.locator('.weekly-history > summary').tap()
             self.assert_window(chart, history, max(1,duration-7), duration)
             if duration<=8:
