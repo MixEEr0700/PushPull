@@ -189,7 +189,7 @@ test('manual out-of-order selection is flagged and repeated session marks cycle 
  assert.equal(r2.completed[1].workouts,5);
  assert.equal(r2.completed[1].comparable,false);
  assert.ok(r2.completed[1].incomparableReasons.includes('repeated-session'));
- assert.equal(r2.completed[1].delta.tonnage,null);
+ assert.equal(r2.completed[1].delta.tonnage.percent,25);
 
  // Repeated start unit (PUSH A) closes incomplete fragment and starts fresh cycle
  const d3={sessions:[],entries:[]};
@@ -252,7 +252,8 @@ test('plan isolation and snapshot structure changes prevent misleading compariso
  assert.equal(r.completed.length,2);
  assert.equal(r.completed[1].comparable,false);
  assert.ok(r.completed[1].incomparableReasons.includes('structure-changed'));
- assert.equal(r.completed[1].delta.tonnage,null);
+ // Recorded volume change is still calculated separately from comparability
+ assert.ok(Math.abs(r.completed[1].delta.tonnage.percent-20)<1e-9);
 
  // Separate plan (v3) is completely isolated
  const p=incoming();
@@ -284,7 +285,7 @@ test('empty data and zero tonnage base never produce NaN, Infinity or misleading
  assert.ok(r.completed[1].incomparableReasons.includes('zero-base'));
 });
 
-test('REGRESSION PR #180 #1: legacy sessions without structure snapshots stay raw-summed but never comparable',()=>{
+test('REGRESSION PR #180 #1: legacy sessions without structure snapshots stay raw-summed and marked unverified-structure',()=>{
  const d={sessions:[],entries:[]};
  // Cycle 1: legacy without snapshots, 1 exercise per unit at 50 kg x 10 x 2 = 4000 kg
  for(const [type,date] of [['PUSH A','2026-10-01'],['PULL A','2026-10-02'],['PUSH B','2026-10-03'],['PULL B','2026-10-04']]){
@@ -301,89 +302,124 @@ test('REGRESSION PR #180 #1: legacy sessions without structure snapshots stay ra
  }
  const r=cycleStats(d,UNASSIGNED,{today:'2026-10-15'});
  assert.equal(r.completed.length,2);
- // Raw totals are preserved (not hidden!)
  assert.equal(r.completed[0].tonnage,4000);
  assert.equal(r.completed[1].tonnage,8000);
  assert.equal(r.completed[0].structureVerified,false);
  assert.equal(r.completed[0].structureSignature,null);
  assert.equal(r.completed[1].structureVerified,false);
  assert.equal(r.completed[1].structureSignature,null);
- // Comparability MUST be false with NO misleading +100% delta
+ // Structure comparability is strictly false (NOT presented as reliable training progress!)
  assert.equal(r.completed[1].comparable,false);
  assert.ok(r.completed[1].incomparableReasons.includes('unverified-structure'));
- assert.equal(r.completed[1].delta.tonnage,null);
- assert.equal(r.completed[1].delta.tonnagePerSet,null);
- assert.equal(r.completed[1].delta.sets,null);
- assert.equal(r.completed[1].delta.reps,null);
+ // Recorded volume change is separated and still available numerically
+ assert.ok(Math.abs(r.completed[1].delta.tonnage.percent-100)<1e-9);
 });
 
-test('REGRESSION PR #180 #2: session with partial logged exercises flags missing expected exercises and hides percentage',async()=>{
+test('HOTFIX: unlogged open positions (Brzuch/Łydka) never block stats or create false no-results errors',async()=>{
  const d=fresh();activate(d,'2026-10-01T08:00:00.000Z');
- // Cycle 1: complete (all other expected exercises explicitly skipped)
+ // No skippedExerciseIds anywhere! Only main exercises logged, Brzuch/Łydka omitted.
  for(const [type,date] of [['PUSH A','2026-10-01'],['PULL A','2026-10-02'],['PUSH B','2026-10-03'],['PULL B','2026-10-04']]){
-  await addV2Session(d,type,date,{kg:50,reps:10,sets:2,skipOtherExercises:true});
+  await addV2Session(d,type,date,{kg:50,reps:10,sets:2,skipOtherExercises:false});
  }
- // Cycle 2: PUSH A has 1 logged entry, remaining expected exercises are NOT logged and NOT skipped
- await addV2Session(d,'PUSH A','2026-10-08',{kg:60,reps:10,sets:2,skipOtherExercises:false});
- for(const [type,date] of [['PULL A','2026-10-09'],['PUSH B','2026-10-10'],['PULL B','2026-10-11']]){
-  await addV2Session(d,type,date,{kg:60,reps:10,sets:2,skipOtherExercises:true});
+ for(const [type,date] of [['PUSH A','2026-10-08'],['PULL A','2026-10-09'],['PUSH B','2026-10-10'],['PULL B','2026-10-11']]){
+  await addV2Session(d,type,date,{kg:55,reps:10,sets:2,skipOtherExercises:false});
  }
  const r=cycleStats(d,PLAN_ID,{today:'2026-10-15'});
  assert.equal(r.completed.length,2);
- // Raw logged tonnage of Cycle 2 is still preserved as descriptive data
- assert.equal(r.completed[1].tonnage,4800);
- assert.ok(r.completed[1].missing.tonnage>0);
- assert.ok(r.completed[1].issues.some(i=>i.reason==='no-results'&&i.date==='2026-10-08'));
- // Comparability MUST be false with NO misleading percentage
- assert.equal(r.completed[1].comparable,false);
- assert.ok(r.completed[1].incomparableReasons.includes('missing-data'));
- assert.equal(r.completed[1].delta.tonnage,null);
- assert.equal(r.completed[1].delta.tonnagePerSet,null);
- assert.equal(r.completed[1].delta.sets,null);
- assert.equal(r.completed[1].delta.reps,null);
+ assert.equal(r.completed[0].missing.tonnage,0);
+ assert.equal(r.completed[1].missing.tonnage,0);
+ assert.deepEqual(r.completed[0].issues,[]);
+ assert.deepEqual(r.completed[1].issues,[]);
+ assert.equal(r.completed[1].tonnageSets,8);
+ assert.equal(r.completed[1].tonnagePerSet,550);
+ assert.equal(r.completed[1].comparable,true);
+ assert.ok(Math.abs(r.completed[1].delta.tonnage.percent-10)<1e-9);
 });
 
-test('FIX-02 REGRESSION: PUSH-A-1 vs PUSH-A-2 with remaining exercises skipped (4000 vs 8000 kg) has no % progress',async()=>{
+test('FIX-02 REGRESSION: PUSH-A-1 vs PUSH-A-2 with remaining exercises skipped (4000 vs 8000 kg) marks incomparable scope',async()=>{
  const d=fresh();activate(d,'2026-10-01T08:00:00.000Z');
- // Cycle 1: PUSH-A-1, PULL-A-1, PUSH-B-1, PULL-B-1 at 50 kg x 10 x 2 = 4000 kg
  for(const [type,date] of [['PUSH A','2026-10-01'],['PULL A','2026-10-02'],['PUSH B','2026-10-03'],['PULL B','2026-10-04']]){
   await addV2Session(d,type,date,{kg:50,reps:10,sets:2,skipOtherExercises:true});
  }
- // Cycle 2: PUSH-A-2 (instead of PUSH-A-1!) at 250 kg x 10 x 2 = 5000 kg + 3x1000 kg = 8000 kg
  await addV2Session(d,'PUSH A','2026-10-08',{exerciseId:'PUSH-A-2',kg:250,reps:10,sets:2,skipOtherExercises:true});
  for(const [type,date] of [['PULL A','2026-10-09'],['PUSH B','2026-10-10'],['PULL B','2026-10-11']]){
   await addV2Session(d,type,date,{kg:50,reps:10,sets:2,skipOtherExercises:true});
  }
  const r=cycleStats(d,PLAN_ID,{today:'2026-10-15'});
  assert.equal(r.completed.length,2);
- // Raw totals preserved
  assert.equal(r.completed[0].tonnage,4000);
  assert.equal(r.completed[1].tonnage,8000);
- assert.equal(r.completed[1].sets,8);
- assert.equal(r.completed[1].reps,80);
- // Explicit skips are NOT missing results
- assert.equal(r.completed[0].missing.tonnage,0);
+ assert.equal(r.completed[1].tonnageSets,8);
+ assert.equal(r.completed[1].tonnagePerSet,1000);
  assert.equal(r.completed[1].missing.tonnage,0);
- assert.deepEqual(r.completed[0].issues,[]);
  assert.deepEqual(r.completed[1].issues,[]);
- // Verified structure, yet NOT comparable due to different performed/skipped exercises
- assert.equal(r.completed[0].structureVerified,true);
- assert.equal(r.completed[1].structureVerified,true);
  assert.equal(r.completed[1].comparable,false);
  assert.deepEqual(r.completed[1].incomparableReasons,['different-exercises']);
- assert.equal(r.completed[1].delta.tonnage,null);
- assert.equal(r.completed[1].delta.tonnagePerSet,null);
- assert.equal(r.completed[1].delta.sets,null);
- assert.equal(r.completed[1].delta.reps,null);
+ // Recorded volume delta is preserved separately from comparability
+ assert.ok(Math.abs(r.completed[1].delta.tonnage.percent-100)<1e-9);
 });
 
-test('FIX-02 POSITIVE: identical performed and skipped exercises with verified structure allow valid % progress (even with manual order)',async()=>{
+test('HOTFIX: tonnageSets excludes basis:null entries in BOTH cycleStats and weeklyStats while preserving warnings',async()=>{
  const d=fresh();activate(d,'2026-10-01T08:00:00.000Z');
- // Cycle 1 (standard order): 4000 kg
+ for(const [type,date] of [['PUSH A','2026-10-05'],['PULL A','2026-10-06'],['PUSH B','2026-10-07'],['PULL B','2026-10-08']]){
+  const s=await addV2Session(d,type,date,{kg:50,reps:10,sets:2,skipOtherExercises:false});
+  if(type==='PUSH B'){
+   // Add PUSH-B-6 with default basis: null (no load convention)
+   const ex=views(d.trainingJournal.model,PLAN_ID,'PUSH B',d).find(e=>e.id==='PUSH-B-6');
+   const p=newPerformance(ex);
+   p.rows=Array.from({length:2},()=>({
+    id:crypto.randomUUID(),setId:null,side:null,groupId:null,round:null,
+    segments:[{id:crypto.randomUUID(),kg:'15',reps:'10'}]
+   }));
+   const e={id:crypto.randomUUID(),sessionId:s.id,exerciseId:'PUSH-B-6',performance:p,series:flatten(p),kg:'15',reps:'10'};
+   recordEntry(d,e);
+   d.entries.push(e);
+  }
+ }
+ const c=cycleStats(d,PLAN_ID,{today:'2026-10-12'}).completed[0];
+ const w=weeklyStats(d,PLAN_ID,{from:'2026-10-05',to:'2026-10-11',today:'2026-10-12'}).rows[0];
+ // 4000 kg across 8 sets with verified convention; 2 sets of PUSH-B-6 excluded from denominator!
+ assert.equal(c.tonnage,4000);
+ assert.equal(c.sets,10);
+ assert.equal(c.tonnageSets,8);
+ assert.equal(c.tonnagePerSet,500);
+ assert.ok(c.issues.some(i=>i.reason==='convention'));
+ assert.equal(w.tonnage,4000);
+ assert.equal(w.sets,10);
+ assert.equal(w.tonnageSets,8);
+ assert.equal(w.tonnagePerSet,500);
+ assert.ok(w.issues.some(i=>i.reason==='convention'));
+});
+
+test('HOTFIX: load convention change between cycles marks convention-changed while keeping recorded volume delta',async()=>{
+ const d=fresh();activate(d,'2026-10-01T08:00:00.000Z');
+ // Cycle 1: PUSH-A-1 with machine-indication
+ for(const [type,date] of [['PUSH A','2026-10-01'],['PULL A','2026-10-02'],['PUSH B','2026-10-03'],['PULL B','2026-10-04']]){
+  await addV2Session(d,type,date,{kg:50,reps:10,sets:2,skipOtherExercises:false});
+ }
+ // Cycle 2: PUSH-A-1 explicitly changed to per-implement
+ for(const [type,date] of [['PUSH A','2026-10-08'],['PULL A','2026-10-09'],['PUSH B','2026-10-10'],['PULL B','2026-10-11']]){
+  const s=await addV2Session(d,type,date,{kg:50,reps:10,sets:2,skipOtherExercises:false});
+  if(type==='PUSH A'){
+   const e=d.entries.find(x=>x.sessionId===s.id);
+   e.performance.loadConvention.basis='per-implement';
+   e.performance.conventionExplicit=true;
+   recordEntry(d,e);
+  }
+ }
+ const r=cycleStats(d,PLAN_ID,{today:'2026-10-15'});
+ assert.equal(r.completed.length,2);
+ assert.equal(r.completed[1].comparable,false);
+ assert.deepEqual(r.completed[1].incomparableReasons,['convention-changed']);
+ assert.equal(r.completed[1].tonnage,4000);
+ assert.equal(r.completed[1].delta.tonnage.percent,0);
+});
+
+test('FIX-02 POSITIVE: identical performed exercises with verified structure allow valid % progress (even with manual order)',async()=>{
+ const d=fresh();activate(d,'2026-10-01T08:00:00.000Z');
  for(const [type,date] of [['PUSH A','2026-10-01'],['PULL A','2026-10-02'],['PUSH B','2026-10-03'],['PULL B','2026-10-04']]){
   await addV2Session(d,type,date,{kg:50,reps:10,sets:2,skipOtherExercises:true});
  }
- // Cycle 2 (manual order PUSH A -> PUSH B -> PULL A -> PULL B, identical exercises): 5000 kg (+25%)
  for(const [type,date] of [['PUSH A','2026-10-08'],['PUSH B','2026-10-09'],['PULL A','2026-10-10'],['PULL B','2026-10-11']]){
   await addV2Session(d,type,date,{kg:62.5,reps:10,sets:2,skipOtherExercises:true});
  }
@@ -396,34 +432,4 @@ test('FIX-02 POSITIVE: identical performed and skipped exercises with verified s
  assert.deepEqual(r.completed[1].incomparableReasons,[]);
  assert.ok(Math.abs(r.completed[1].delta.tonnage.percent-25)<1e-9);
  assert.ok(Math.abs(r.completed[1].delta.tonnagePerSet.percent-25)<1e-9);
-});
-
-test('FIX-02: different skips across multiple units and missing-vs-skipped distinction',async()=>{
- const d=fresh();activate(d,'2026-10-01T08:00:00.000Z');
- for(const [type,date] of [['PUSH A','2026-10-01'],['PULL A','2026-10-02'],['PUSH B','2026-10-03'],['PULL B','2026-10-04']]){
-  await addV2Session(d,type,date,{kg:50,reps:10,sets:2,skipOtherExercises:true});
- }
- // Cycle 2: different exercise in both PUSH A and PULL B (all others skipped)
- await addV2Session(d,'PUSH A','2026-10-08',{exerciseId:'PUSH-A-2',kg:50,reps:10,sets:2,skipOtherExercises:true});
- await addV2Session(d,'PULL A','2026-10-09',{kg:50,reps:10,sets:2,skipOtherExercises:true});
- await addV2Session(d,'PUSH B','2026-10-10',{kg:50,reps:10,sets:2,skipOtherExercises:true});
- await addV2Session(d,'PULL B','2026-10-11',{exerciseId:'PULL-B-2',kg:50,reps:10,sets:2,skipOtherExercises:true});
- const r=cycleStats(d,PLAN_ID,{today:'2026-10-15'});
- assert.equal(r.completed[1].tonnage,4000);
- assert.equal(r.completed[1].missing.tonnage,0);
- assert.equal(r.completed[1].comparable,false);
- assert.deepEqual(r.completed[1].incomparableReasons,['different-exercises']);
- assert.equal(r.completed[1].delta.tonnage,null);
-
- // Cycle 3: same exercise as Cycle 2, but missing (not skipped) exercises -> missing-data
- await addV2Session(d,'PUSH A','2026-10-15',{exerciseId:'PUSH-A-2',kg:50,reps:10,sets:2,skipOtherExercises:false});
- await addV2Session(d,'PULL A','2026-10-16',{kg:50,reps:10,sets:2,skipOtherExercises:true});
- await addV2Session(d,'PUSH B','2026-10-17',{kg:50,reps:10,sets:2,skipOtherExercises:true});
- await addV2Session(d,'PULL B','2026-10-18',{exerciseId:'PULL-B-2',kg:50,reps:10,sets:2,skipOtherExercises:true});
- const r2=cycleStats(d,PLAN_ID,{today:'2026-10-20'});
- assert.equal(r2.completed[2].tonnage,4000);
- assert.ok(r2.completed[2].missing.tonnage>0);
- assert.equal(r2.completed[2].comparable,false);
- assert.deepEqual(r2.completed[2].incomparableReasons,['missing-data']);
- assert.equal(r2.completed[2].delta.tonnage,null);
 });

@@ -645,11 +645,12 @@ const cycleReasons={
  'repeated-session':'powtórzony typ sesji',
  'unverified-structure':'niepotwierdzona struktura planu / brak snapshotu',
  'structure-changed':'zmiana planu, ćwiczeń lub liczby serii',
- 'different-exercises':'różny zestaw wykonanych lub pominiętych ćwiczeń',
- 'missing-data':'brak pełnych wyników',
+ 'different-exercises':'różny zestaw wykonanych ćwiczeń',
+ 'convention-changed':'zmiana konwencji ciężaru',
+ 'missing-data':'częściowe braki danych / konwencji kg',
  'zero-base':'zerowy tonaż w cyklu bazowym'
 };
-const cycleIncomparable=cycle=>cycle.incomparableReasons.some(r=>r==='repeated-session'||r==='unverified-structure'||r==='structure-changed'||r==='different-exercises'||r==='missing-data');
+const cycleIncomparable=cycle=>cycle.incomparableReasons.some(r=>r!=='zero-base');
 const cycleLabel=cycle=>cycle.complete?'Cykl '+cycle.number:'Nieukończony cykl';
 const cycleDates=cycle=>weeklyDates(cycle);
 const cycleProgressCount=cycle=>`${cycle.uniqueUnits}/${cycle.targetUnits} ${weeklyCountLabels.workouts[weeklyPlural.select(cycle.targetUnits)]}`;
@@ -657,7 +658,7 @@ const cycleWorkoutNote=cycle=>{
  if(!cycle.complete)return cycleProgressCount(cycle)+(cycle.startedMidCycle?' · start w środku cyklu':'');
  return cycle.hasRepeats?`${weekCount(cycle,'workouts')} (${cycle.uniqueUnits}/${cycle.targetUnits} · powtórzono: ${cycle.repeatedTypes.join(', ')})`:cycleProgressCount(cycle);
 };
-const cycleDelta=(cycle,key)=>cycle?.complete&&!cycle.isBaseline&&cycle.comparable?cycle.delta?.[key]?.percent??null:null;
+const cycleDelta=(cycle,key)=>cycle?.complete&&!cycle.isBaseline?cycle.delta?.[key]?.percent??null:null;
 const cycleChartKey=()=>cycleMetric==='progress'?'tonnage':cycleMetric;
 const cycleChartUnit=()=>cycleChartKey()==='tonnage'||cycleChartKey()==='tonnagePerSet'?'kg':'';
 const isCycleLine=()=>cycleMetric==='tonnage'||cycleMetric==='tonnagePerSet';
@@ -665,22 +666,21 @@ const cycleChangeText=(cycle,key)=>{
  if(!cycle)return '—';
  if(!cycle.complete)return 'Nieukończony';
  if(cycle.isBaseline)return 'Cykl bazowy';
- if(cycleIncomparable(cycle))return 'Nieporównywalny';
  const d=cycle.delta?.[key];
  if(!d||d.percent===null){
   if(d&&key==='tonnage'&&cycle.incomparableReasons.includes('zero-base'))return 'Brak bazy (0 kg)';
-  return '—';
+  return cycleIncomparable(cycle)?'Nieporównywalny':'—';
  }
- return weekPercent(d.percent);
+ return weekPercent(d.percent)+(cycleIncomparable(cycle)?' (zakres nieporównywalny)':'');
 };
-const cycleTone=(cycle,change)=>!cycle?.complete?'ongoing':!cycle.isBaseline&&cycle.comparable?weekTone(change):'neutral';
+const cycleTone=(cycle,change)=>!cycle?.complete?'ongoing':cycle.isBaseline?'neutral':cycleIncomparable(cycle)?'ongoing':weekTone(change);
 const cycleChartValue=cycle=>cycleMetric==='progress'?cycleChangeText(cycle,'tonnage'):weekValue(cycle,cycleChartKey(),cycleChartUnit());
 const cycleMetaNotes=cycle=>{
  const notes=[];
  if(cycle.isBaseline)notes.push('Cykl bazowy (bez % progresu)');
  if(cycle.manualOrder)notes.push('Zmieniona kolejność');
- if(cycle.incomparableReasons.length){
-  notes.push('Nieporównywalny: '+cycle.incomparableReasons.map(r=>cycleReasons[r]??r).join(', '));
+ if(cycleIncomparable(cycle)){
+  notes.push('Zmiana zapisanej objętości · nieporównywalny zakres: '+cycle.incomparableReasons.filter(r=>r!=='zero-base').map(r=>cycleReasons[r]??r).join(', '));
  }
  return notes;
 };
@@ -720,7 +720,8 @@ function cycleSummary(cycle){
 function cycleChartMetric(cycle){
  const key=cycleChartKey();
  if(cycleMetric==='progress')return cycleDelta(cycle,key);
- if(cycle.missing[key])return null;
+ if(key==='tonnagePerSet')return cycle.tonnagePerSet;
+ if(cycle.hasInvalidData||cycle[key]===null)return null;
  return cycle[key];
 }
 
@@ -729,7 +730,7 @@ function cycleChartDetail(cycle){
  const key=cycleChartKey(),change=cycleDelta(cycle,key),progress=cycleMetric==='progress';
  const notes=cycleMetaNotes(cycle);
  const comparison=cycle.isBaseline?'Cykl bazowy · bez procentowego progresu':
-  cycleIncomparable(cycle)?'Nieporównywalny z poprzednim pełnym cyklem':
+  cycleIncomparable(cycle)?(change===null?'Nieporównywalny zakres danych':'Zmiana zapisanej objętości (nieporównywalny zakres danych)'):
   change===null?'Brak porównania z poprzednim pełnym cyklem':
   progress?'Względem poprzedniego pełnego cyklu':weekPercent(change);
  return `<div class="weekly-detail-row"><span><strong>${cycleLabel(cycle)}</strong> · ${cycleDates(cycle)}</span><strong class="weekly-${cycleTone(cycle,change)}">${cycleChartValue(cycle)}</strong></div>
