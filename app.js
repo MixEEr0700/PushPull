@@ -587,7 +587,7 @@ function statsScale(values,key,line,includeZero=false){
 function statsPlot(rows,scope,metric,selectedId){
  const weekly=scope==='weekly';
  if(!rows.length)return weekly?'':'<p class="hint">Brak zakończonych cykli do wyświetlenia na wykresie.</p>';
- const progress=metric==='progress',key=progress?'tonnage':metric,line=progress||key==='tonnage'||key==='tonnagePerSet';
+ const progress=metric==='progress',key=progress?'tonnage':metric,line=true;
  const delta=weekly?weekDelta:cycleDelta,tone=weekly?weekChartTone:cycleTone;
  const label=weekly?weekLabel:cycleLabel,valueText=weekly?weeklyChartValue:cycleChartValue;
  const cumMap=progress?cumulativeFor(scope):null;

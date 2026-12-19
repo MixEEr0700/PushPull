@@ -122,15 +122,12 @@ class WeeklyProgress(BrowserHarness):
             expect(tiles.locator('strong')).to_have_text(['14\xa0400 kg', '900 kg', '16', '160'])
             expect(chart.get_by_role('status')).to_contain_text(value)
             expect(chart.get_by_role('status')).to_contain_text(change+' (tymczasowo)')
-            if mode in ('tonnage','tonnagePerSet','progress'):
+            if mode in ('tonnage','tonnagePerSet','progress','sets','reps'):
                 expect(chart.locator('svg circle.weekly-ongoing')).to_have_count(1)
                 expect(chart.locator('svg .weekly-line-ongoing')).to_have_count(1)
                 if mode == 'tonnage':
                     positions = chart.locator('svg circle').evaluate_all("points=>points.slice(-2).map(p=>Number(p.getAttribute('cy')))")
                     self.assertGreater(abs(positions[1] - positions[0]), 15)
-            else:
-                expect(chart.locator('svg rect.weekly-ongoing')).to_have_count(1)
-                expect(chart.locator('svg .weekly-zero')).to_have_count(1)
         switches = chart.locator('[data-weekly-mode]')
         self.assertEqual(len(set(switches.evaluate_all('buttons=>buttons.map(b=>b.offsetTop)'))), 2)
         self.assertTrue(chart.locator('.weekly-switch').evaluate('(e)=>e.scrollWidth<=e.clientWidth'))

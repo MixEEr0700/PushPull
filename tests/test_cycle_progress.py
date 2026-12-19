@@ -147,8 +147,8 @@ class CycleProgress(BrowserHarness):
         for mode, value, mark in (
             ('tonnage', '≥ 4\xa0400 kg', 'circle'),
             ('tonnagePerSet', '550 kg', 'circle'),
-            ('sets', '≥ 8', 'rect'),
-            ('reps', '≥ 80', 'rect'),
+            ('sets', '≥ 8', 'circle'),
+            ('reps', '≥ 80', 'circle'),
         ):
             cycle_chart.locator(f'[data-cycle-mode={mode}]').tap()
             expect(cycle_chart.get_by_role('status')).to_contain_text(value)
@@ -168,8 +168,8 @@ class CycleProgress(BrowserHarness):
         for mode, value, key, mark in (
             ('tonnage', '≥ 3\xa0300 kg', 'tonnage', 'circle'),
             ('tonnagePerSet', '550 kg', 'tonnagePerSet', 'circle'),
-            ('sets', '≥ 6', 'sets', 'rect'),
-            ('reps', '≥ 60', 'reps', 'rect'),
+            ('sets', '≥ 6', 'sets', 'circle'),
+            ('reps', '≥ 60', 'reps', 'circle'),
         ):
             weekly_chart.locator(f'[data-weekly-mode={mode}]').tap()
             expect(weekly_chart.locator(f'svg {mark}')).to_have_count(5)
