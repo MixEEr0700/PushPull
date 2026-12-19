@@ -139,6 +139,12 @@ class WeeklyProgress(BrowserHarness):
         expect(chart.get_by_role('status')).to_contain_text('Brak treningów')
         expect(tiles.locator('strong')).to_have_text(['0 kg', '—', '0', '0'])
 
+        chart.locator('[data-weekly-point="2026-W47"]').tap()
+        expect(chart.get_by_role('status')).to_contain_text('+9\xa0000 kg (od zera)')
+        expect(chart.get_by_role('status')).to_contain_text('Tonaż poprzedniego tygodnia wynosi 0 kg')
+        expect(self.page.locator('[data-weekly-metric=tonnage] span')).to_have_text('+9\xa0000 kg (od zera)')
+        chart.locator('[data-weekly-point="2026-W46"]').tap()
+
         self.page.evaluate('window.weeklyScreen = document.querySelector(".weekly-page")')
         slider = chart.locator('[data-weekly-range]')
         chart.locator('[data-weekly-swipe]').evaluate("(plot)=>plot.scrollIntoView({block:'center'})")

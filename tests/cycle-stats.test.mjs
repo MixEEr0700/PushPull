@@ -384,6 +384,81 @@ test('one saved result cannot cover a second historical position of the same exe
  assert.deepEqual(d,before);
 });
 
+test('historical empty prescriptions are optional and changes in logged optional results count in cycles and weeks',async()=>{
+ const packet=JSON.parse(readFileSync(new URL('../plans/PushPull-01.07.2026.json',import.meta.url)));
+ const planId=packet.planVersion.id;
+ const openIds=['pp260701-u1-p8-pos','pp260701-u2-p8-pos','pp260701-u3-p9-pos','pp260701-u4-p9-pos'];
+ assert.ok(openIds.every(id=>packet.positions.find(p=>p.id===id).setState==='specified'));
+ const d=stageActivation(stagePlan(fresh(),packet),planId,'2026-11-01T10:00:00.000Z');
+ const units=packet.planVersion.units.map(u=>u.id);
+ const starts=[9,16,23,30];
+ const days=[0,1,2,4];
+ function record(session,ex,kg){
+  const performance=newPerformance(ex);
+  performance.conventionExplicit=true;
+  performance.loadConvention.basis='machine-indication';
+  performance.rows=[{id:crypto.randomUUID(),setId:null,side:null,groupId:null,round:null,
+   segments:[{id:crypto.randomUUID(),kg:String(kg),reps:'10'}]}];
+  const entry={id:crypto.randomUUID(),sessionId:session.id,exerciseId:ex.id,kg:String(kg),reps:'10',
+   performance,series:flatten(performance)};
+  recordEntry(d,entry);
+  d.entries.push(entry);
+ }
+ const mandatory=[];
+ for(const [cycle,start] of starts.entries()){
+  for(const [i,type] of units.entries()){
+   const date=new Date(Date.UTC(2026,10,start+days[i])).toISOString().slice(0,10);
+   const session={id:crypto.randomUUID(),type,date,status:'done',seq:d.sessions.length+8};
+   d.sessions.push(session);
+   await startSession(d,session,date+'T10:00:00.000Z');
+   const exercises=views(d.trainingJournal.model,planId,type,d);
+   const main=exercises.find(e=>e.sideMode==='bilateral'&&!e.group&&!openIds.includes(e.positionId));
+   // Keep the same required scope in each cycle. No skip is written for any open position.
+   session.skippedExerciseIds=exercises.filter(e=>e!==main&&!openIds.includes(e.positionId)).map(e=>e.id);
+   record(session,main,40);
+   mandatory.push(d.entries.at(-1));
+   if(cycle===1&&i>0)record(session,exercises.find(e=>e.positionId===openIds[i]),10);
+  }
+ }
+ const options={today:'2026-12-07'};
+ const before=structuredClone(d);
+ const cycles=cycleStats(d,planId,options).completed;
+ const weeks=weeklyStats(d,planId,options).rows.slice(0,4);
+ for(const rows of [cycles,weeks]){
+  assert.deepEqual(rows.flatMap(r=>r.issues),[]);
+  assert.deepEqual(rows.map(r=>[r.tonnage,r.sets,r.reps]),[[1600,4,40],[1900,7,70],[1600,4,40],[1600,4,40]]);
+  assert.deepEqual(rows.slice(1).map(r=>r.delta.tonnage.absolute),[300,-300,0]);
+  assert.ok(Math.abs(rows[1].delta.tonnage.percent-18.75)<1e-9);
+  assert.ok(Math.abs(rows[2].delta.tonnage.percent-100*(1600/1900-1))<1e-9);
+  assert.equal(rows[3].delta.tonnage.percent,0);
+ }
+ assert.ok(cycles.slice(1).every(c=>c.comparable));
+ assert.deepEqual(d,before);
+
+ // A missing required position still blocks comparison, unlike an absent open result.
+ d.entries.splice(d.entries.indexOf(mandatory.at(-1)),1);
+ const incomplete=cycleStats(d,planId,options).completed.at(-1);
+ assert.equal(incomplete.comparable,false);
+ assert.equal(incomplete.issues.length,1);
+ assert.equal(incomplete.issues[0].reason,'no-results');
+ assert.equal(incomplete.issues[0].detail.exerciseId,mandatory.at(-1).exerciseId);
+ assert.equal(weeklyStats(d,planId,options).rows[3].delta.tonnage,null);
+
+ // If the entire recorded base is zero, only absolute change is defined.
+ const required=new Set(mandatory.map(e=>e.id));
+ d.entries=d.entries.filter(e=>!required.has(e.id));
+ d.sessions.forEach((s,i)=>s.skippedExerciseIds.push(mandatory[i].exerciseId));
+ const zeroCycles=cycleStats(d,planId,options).completed;
+ const zeroWeeks=weeklyStats(d,planId,options).rows.slice(0,4);
+ for(const rows of [zeroCycles,zeroWeeks]){
+  assert.deepEqual(rows.map(r=>[r.tonnage,r.sets,r.reps]),[[0,0,0],[300,3,30],[0,0,0],[0,0,0]]);
+  assert.deepEqual(rows.slice(1).map(r=>r.delta.tonnage),[
+   {absolute:300,percent:null},{absolute:-300,percent:-100},{absolute:0,percent:null}
+  ]);
+ }
+ assert.ok(zeroCycles.slice(1).every(c=>c.comparable));
+});
+
 test('FIX-02 REGRESSION: PUSH-A-1 vs PUSH-A-2 with remaining exercises skipped (4000 vs 8000 kg) marks incomparable scope',async()=>{
  const d=fresh();activate(d,'2026-10-01T08:00:00.000Z');
  for(const [type,date] of [['PUSH A','2026-10-01'],['PULL A','2026-10-02'],['PUSH B','2026-10-03'],['PULL B','2026-10-04']]){

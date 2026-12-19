@@ -92,6 +92,18 @@ export function entryTotals(data,entry,snapshot=snapshotFor(data,entry.sessionId
 const VOLUME_METRICS=['tonnage','sets','reps'];
 const WEEK_METRICS=[...METRICS,'tonnagePerSet'];
 
+function isOpenPosition(position,model){
+ if(position.setState==='unspecified')return true;
+ // Older plans represented an open position as a single empty main set.
+ const sets=model.sets.filter(set=>set.positionId===position.id);
+ if(sets.length!==1)return false;
+ const [set]=sets;
+ return set.role==='main'&&set.reps===null&&set.rir===null&&set.tempo===null&&set.side===null
+  &&set.backoffFromSetId===null&&set.restSeconds===null
+  &&!model.drops.some(drop=>drop.setId===set.id)
+  &&!model.groups.some(group=>group.positionIds.includes(position.id));
+}
+
 function inspectSessionResults(data,session,entries,catalog){
  const saved=snapshotFor(data,session.id),snapshot=saved?.id===session.journalSnapshotId?saved:null;
  const positions=snapshot?.model.positions.filter(p=>p.planVersionId===snapshot.planVersionId&&p.unitId===snapshot.unitId)??[];
@@ -111,12 +123,13 @@ function inspectSessionResults(data,session,entries,catalog){
   if(pos&&entry.journalSnapshotId===snapshot.id&&pos.exerciseId===entry.exerciseId&&pos.variantId===entry.journalVariantId)matches.set(entry,pos);
  }
  const boundIds=new Set([...matches.values()].map(p=>p.id));
+ const optionalPositions=new Set(positions.filter(p=>isOpenPosition(p,snapshot.model)).map(p=>p.id));
  const issue=(exercise,reason,detail)=>({date:session.date,exercise,reason,history,detail});
  const missing=[];
  if(positions.length){
   // One result can cover only its own historical position, including in supersets.
   for(const pos of positions){
-   if(pos.setState==='unspecified'||skippedIds.has(pos.exerciseId)||boundIds.has(pos.id))continue;
+   if(optionalPositions.has(pos.id)||skippedIds.has(pos.exerciseId)||boundIds.has(pos.id))continue;
    const related=entries.filter(e=>e.exerciseId===pos.exerciseId||e.journalPositionId===pos.id);
    const otherPositions=[...new Set(related.map(e=>e.journalPositionId).filter(id=>id&&id!==pos.id))];
    missing.push(issue(pos.label,related.length?'position-result':'no-results',{
@@ -146,7 +159,7 @@ function inspectSessionResults(data,session,entries,catalog){
   }));
  }
  if(source==='unknown'&&entries.length)outside.push(issue(session.type,'unknown-plan'));
- return {snapshot,positions,legacyExercises,history,recordedIds,skippedIds,matches,missing,outside,issue};
+ return {snapshot,positions,legacyExercises,history,recordedIds,skippedIds,matches,optionalPositions,missing,outside,issue};
 }
 
 function resultTotals(data,entry,snapshot,position){
@@ -266,13 +279,13 @@ function cycleUnitOrder(data,planId,catalog){
  return DEFAULT_ROTATION;
 }
 
-function sessionStructureKey(snapshot,positions,legacyExercises){
+function sessionStructureKey(snapshot,positions,legacyExercises,optionalPositions){
  if(snapshot){
   if(!positions.length)return null;
   const setCounts=new Map();
   for(const s of snapshot.model.sets??[])setCounts.set(s.positionId,(setCounts.get(s.positionId)??0)+1);
   if(positions.some(p=>!setCounts.has(p.id)&&p.setState!=='unspecified'))return null;
-  return positions.map(p=>p.exerciseId+':'+(p.setState==='unspecified'?'unspecified':setCounts.get(p.id))).sort().join(',');
+  return positions.map(p=>p.exerciseId+':'+(optionalPositions.has(p.id)?'open':setCounts.get(p.id))).sort().join(',');
  }
  if(legacyExercises.length&&legacyExercises.every(e=>Number.isInteger(Number(e.sets))&&Number(e.sets)>0)){
   return legacyExercises.map(e=>e.id+':'+Number(e.sets)).sort().join(',');
@@ -295,19 +308,21 @@ function aggregateCycleSessions(data,group,unitOrder,catalog,entriesBySession){
   issues:[],unknownConvention:0,additionalLoadTonnage:0,recordedSledTonnage:0,
   isBaseline:false,comparable:true,incomparableReasons:[],
   structureVerified:true,unverifiedCompleteness:false,hasInvalidData:false,
-  structureSignature:null,executionSignature:null,performedSignature:null,conventionSignature:null,
+  structureSignature:null,executionSignature:null,performedSignature:null,conventionSignature:null,optionalConventions:null,
   delta:Object.fromEntries(WEEK_METRICS.map(k=>[k,null]))
  };
- const unitSigs=new Map(),unitExec=new Map(),unitConv=new Map();
+ const unitSigs=new Map(),unitExec=new Map(),unitConv=new Map(),optionalConventions=new Map();
  for(const session of group.sessions){
   const entries=entriesBySession.get(session.id)??[];
-  const {snapshot,positions,legacyExercises,history,recordedIds,skippedIds,matches,missing,outside,issue}=
+  const {snapshot,positions,legacyExercises,history,recordedIds,skippedIds,matches,optionalPositions,missing,outside,issue}=
    inspectSessionResults(data,session,entries,catalog);
-  const sig=sessionStructureKey(snapshot,positions,legacyExercises);
+  const sig=sessionStructureKey(snapshot,positions,legacyExercises,optionalPositions);
   if(sig===null)cycle.structureVerified=false;
   else if(!unitSigs.has(session.type))unitSigs.set(session.type,sig);
   if(!unitExec.has(session.type)){
+   const requiredIds=new Set(entries.filter(entry=>!optionalPositions.has(matches.get(entry)?.id)).map(entry=>entry.exerciseId));
    unitExec.set(session.type,{
+    required:[...requiredIds].sort().join(','),
     performed:[...recordedIds].sort().join(','),
     skipped:[...skippedIds].sort().join(',')
    });
@@ -324,7 +339,10 @@ function aggregateCycleSessions(data,group,unitOrder,catalog,entriesBySession){
    const historicalName=position?.label??positions.find(p=>p.exerciseId===entry.exerciseId)?.label??legacyExercises.find(e=>e.id===entry.exerciseId)?.name??data.exercises?.[session.type]?.find(e=>e.id===entry.exerciseId)?.name;
    const {totals,reason,legacy}=resultTotals(data,entry,snapshot,position);
    const basis=structuredSnapshot(snapshot)&&entry.performance?.version===2?(entry.performance.loadConvention?.basis??'null'):'legacy';
-   convPairs.push(entry.exerciseId+':'+basis);
+   if(optionalPositions.has(position?.id)){
+    if(!optionalConventions.has(position.id))optionalConventions.set(position.id,new Set());
+    optionalConventions.get(position.id).add(basis);
+   }else convPairs.push(entry.exerciseId+':'+basis);
    if(reason){
     cycle.issues.push(issue(historicalName??entry.exerciseId,reason,{exerciseId:entry.exerciseId,positionId:entry.journalPositionId}));
     if(reason==='series'||reason==='invalid-series')cycle.hasInvalidData=true;
@@ -343,9 +361,10 @@ function aggregateCycleSessions(data,group,unitOrder,catalog,entriesBySession){
  cycle.missing.tonnagePerSet=cycle.missing.tonnage+cycle.missing.sets;
  if(cycle.tonnageSets>0)cycle.tonnagePerSet=cycle.tonnage/cycle.tonnageSets;
  cycle.structureSignature=cycle.structureVerified?unitOrder.map(u=>u+'='+(unitSigs.get(u)??'')).join('|'):null;
- cycle.performedSignature=unitOrder.map(u=>u+'='+(unitExec.get(u)?.performed??'')).join('|');
+ cycle.performedSignature=unitOrder.map(u=>u+'='+(unitExec.get(u)?.required??'')).join('|');
  cycle.executionSignature=unitOrder.map(u=>{const ex=unitExec.get(u);return u+'='+(ex?ex.performed+'~'+ex.skipped:'');}).join('|');
  cycle.conventionSignature=unitOrder.map(u=>u+'='+(unitConv.get(u)??'')).join('|');
+ cycle.optionalConventions=Object.fromEntries([...optionalConventions].map(([id,bases])=>[id,[...bases].sort().join(',')]));
  return cycle;
 }
 
@@ -436,7 +455,11 @@ export function cycleStats(data,planId,{from,to,today=warsawDate(),catalog=null}
      cycle.incomparableReasons.push('missing-data');
     }
     if(cycle.performedSignature!==previousComplete.performedSignature)cycle.incomparableReasons.push('different-exercises');
-    else if(cycle.conventionSignature!==previousComplete.conventionSignature)cycle.incomparableReasons.push('convention-changed');
+    else if(cycle.conventionSignature!==previousComplete.conventionSignature||
+     Object.entries(cycle.optionalConventions).some(([id,basis])=>
+      Object.hasOwn(previousComplete.optionalConventions,id)&&previousComplete.optionalConventions[id]!==basis)){
+     cycle.incomparableReasons.push('convention-changed');
+    }
     cycle.comparable=cycle.incomparableReasons.length===0;
 
     for(const k of WEEK_METRICS){

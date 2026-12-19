@@ -47,6 +47,9 @@ class ArtifactBuild(unittest.TestCase):
         expected=generate()
         self.assertEqual(expected,generate())
         self.assertEqual(expected['sw.js'],(ROOT/'sw.js').read_bytes())
+        self.assertEqual(expected['index.html'],(ROOT/'index.html').read_bytes())
+        identity=json.loads(expected['release.json'])['release']
+        self.assertIn(f'<meta name="pushpull-release" content="{identity}">'.encode(),expected['index.html'])
         self.assertEqual(set(expected),set(FILES))
         with tempfile.TemporaryDirectory() as tmp:
             build(tmp)
@@ -254,6 +257,24 @@ class PWADeployment(unittest.TestCase):
 
     def notification_state(self,page=None):
         return (page or self.page).evaluate('''async()=>{const d=await PushPullDB.open(()=>{});try{return {backup:d.export(),drafts:await d.readDrafts(),drive:await d.readDriveState(),revision:d.revision,legacy:d.raw}}finally{d.close()}}''')
+
+    def test_document_displays_its_release_with_service_workers_blocked(self):
+        browser_tab=self.browser.new_context(service_workers='block')
+        self.addCleanup(browser_tab.close)
+        page=browser_tab.new_page()
+        page.goto(self.url)
+        expect(page.locator('[data-act=start]')).to_be_visible()
+        self.assertFalse(page.evaluate('!!navigator.serviceWorker.controller'))
+        page.locator('[data-tab=settings]').click()
+        release=json.loads((self.controller['directory']/'release.json').read_text())['release'][:12]
+        expect(page.locator('[data-pwa-version]')).to_have_text('Wersja aplikacji: '+release)
+        self.controller['directory']=self.next_release('browser-tab-newer')
+        expect(page.locator('[data-pwa-version]')).to_have_text('Wersja aplikacji: '+release)
+        page.reload()
+        page.locator('[data-tab=settings]').click()
+        newer=json.loads((self.controller['directory']/'release.json').read_text())['release'][:12]
+        self.assertNotEqual(release,newer)
+        expect(page.locator('[data-pwa-version]')).to_have_text('Wersja aplikacji: '+newer)
 
     def test_issue44_existing_main_then_waiting_release_keeps_two_tabs_native_editor_and_history(self):
         source=self.path/'notice-main-source'
