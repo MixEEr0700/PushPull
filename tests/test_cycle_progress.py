@@ -112,6 +112,30 @@ class CycleProgress(BrowserHarness):
         # Verify zero mutation of source data
         self.assertEqual(self.state(), before)
 
+        # Reuse the two complete cycles with the same one-exercise-per-unit
+        # logs, but without the explicit skips used in the positive case.
+        self.page.evaluate("""async()=>{
+          const db=await PushPullDB.open(()=>{});
+          try {
+            const data=structuredClone(db.value);
+            for(const session of data.sessions)delete session.skippedExerciseIds;
+            await db.commit(data);
+          } finally {db.close();}
+        }""")
+        self.page.reload()
+        self.page.locator('[data-tab=settings]').tap()
+        self.page.locator('[data-view=weekly]').tap()
+        summary = self.page.locator('[data-cycle-summary]')
+        change = summary.locator('[data-cycle-metric=tonnage] span')
+        expect(change).to_have_text('+10% (zakres nieporównywalny)')
+        expect(change).to_have_class('weekly-ongoing')
+        expect(summary).to_contain_text('Zmiana zapisanej objętości')
+        expect(summary).not_to_contain_text('Struktura porównywalna')
+        issues = summary.locator('.weekly-issues')
+        issues.locator('summary').tap()
+        expect(issues.locator('li').filter(has_text='28.12')).to_have_count(6)
+
+
     def test_realistic_six_v2_cycles_through_real_save_path(self):
         self.page.clock.set_fixed_time(datetime.datetime(2026, 12, 19, 10, tzinfo=datetime.timezone.utc))
         expect(self.page.locator('[data-act=start]')).to_be_visible()
@@ -193,6 +217,7 @@ class CycleProgress(BrowserHarness):
         sessions = self.state()['sessions']
         self.assertEqual(len(sessions), 24)
         self.assertTrue(all(not s.get('skippedExerciseIds') for s in sessions))
+        before = self.state()
 
         # Open Statystyki (default view: Cykle)
         self.page.locator('[data-tab=settings]').tap()
@@ -205,6 +230,10 @@ class CycleProgress(BrowserHarness):
         tps = self.page.locator('[data-cycle-metric="tonnagePerSet"] strong').inner_text()
         self.assertNotEqual(tps.strip(), '—')
         self.assertIn('kg', tps)
+        self.assertNotIn('≥', tps)
+        expect(self.page.locator('[data-cycle-metric=tonnagePerSet]')).to_contain_text(
+            'Średnia z serii z policzalnym tonażem'
+        )
 
         # Recorded volume % change is visible with explicit incomparable-scope label
         delta_span = self.page.locator('[data-cycle-metric="tonnage"] span')
@@ -217,6 +246,7 @@ class CycleProgress(BrowserHarness):
         issues.locator('summary').tap()
         issues_text = issues.inner_text()
         self.assertIn('brak zapisanej konwencji ciężaru', issues_text)
+        self.assertNotIn('brak zapisanego wyniku', issues_text)
         self.assertNotIn('Brzuch', issues_text)
         self.assertNotIn('Łydka', issues_text)
 
@@ -227,4 +257,4 @@ class CycleProgress(BrowserHarness):
         self.assertNotEqual(weekly_tps.strip(), '—')
         self.assertIn('kg', weekly_tps)
         self.assertTrue(self.page.evaluate('document.documentElement.scrollWidth <= innerWidth'))
-
+        self.assertEqual(self.state(), before)

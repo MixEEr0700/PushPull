@@ -393,7 +393,13 @@ const weeklyDates=week=>{
 const weekLabel=week=>week.number===null?'Bieżący tydzień':'Tydzień '+week.number;
 const weekPercent=value=>weeklyPercent.format(value/100).replace('-','−');
 const weekTone=value=>value>0?'up':value<0?'down':'neutral';
-const weekValue=(week,key,unit='')=>week?.[key]==null?'—':(week.missing[key]?'≥ ':'')+weeklyNumber.format(week[key])+(unit?' '+unit:'');
+const weekValue=(week,key,unit='')=>week?.[key]==null?'—':(key!=='tonnagePerSet'&&week.missing[key]?'≥ ':'')+weeklyNumber.format(week[key])+(unit?' '+unit:'');
+function tonnageSetScope(aggregate,key){
+ if(key!=='tonnagePerSet'||aggregate?.tonnagePerSet==null)return '';
+ const counts=aggregate.missing.tonnagePerSet
+  ?` · ${weeklyNumber.format(aggregate.tonnageSets)}/${weeklyNumber.format(aggregate.sets)} zapisanych serii`:'';
+ return `<small>Średnia z serii z policzalnym tonażem${counts}</small>`;
+}
 const weeklyPlural=new Intl.PluralRules('pl-PL');
 const weeklyCountLabels={sets:{one:'seria',few:'serie',many:'serii'},workouts:{one:'trening',few:'treningi',many:'treningów'}};
 const weekCount=(week,key)=>weekValue(week,key)+' '+weeklyCountLabels[key][weeklyPlural.select(week[key])];
@@ -405,7 +411,7 @@ const weekChartTone=(week,change)=>week.inProgress?'ongoing':weekTone(change);
 const weekChangeText=(week,change)=>weekDeltaLabel(change)+(week.inProgress&&change!==null?' (tymczasowo)':'');
 const weekDeltaLabel=value=>value===null?'—':weekPercent(value);
 const weeklyReasons={
- 'no-results':'brak zapisanych wyników treningu',
+ 'no-results':'brak zapisanego wyniku',
  'series':'brak listy wykonanych serii',
  'invalid-series':'niepełny ciężar lub powtórzenia w serii',
  'convention':'brak zapisanej konwencji ciężaru',
@@ -435,6 +441,7 @@ function weeklyCurrent(week,previous){
 function weeklyChartMetric(week){
  const key=chartKey();
  if(weeklyMetric==='progress')return weekDelta(week,key);
+ if(key==='tonnagePerSet')return week.tonnagePerSet;
  if(week.missing[key]||isWeeklyLine()&&!week.workouts&&!week.inProgress)return null;
  return week[key];
 }
@@ -450,7 +457,8 @@ function weeklyChartDetail(week){
  const comparison=change===null?'Brak porównania z poprzednim tygodniem':
   progress?'Względem poprzedniego tygodnia':weekChangeText(week,change);
  return `<div class="weekly-detail-row"><span><strong>${weekLabel(week)}</strong> · ${weeklyDates(week)}</span><strong class="weekly-${weekChartTone(week,change)}">${weeklyChartValue(week)}</strong></div>
- <div class="weekly-detail-row"><span>${status||weekCount(week,'workouts')+' · '+weekCount(week,'sets')}${week.inProgress?' · W trakcie':''}</span><span>${comparison}</span></div>`;
+ <div class="weekly-detail-row"><span>${status||weekCount(week,'workouts')+' · '+weekCount(week,'sets')}${week.inProgress?' · W trakcie':''}</span><span>${comparison}</span></div>
+ ${tonnageSetScope(week,key)}`;
 }
 
 function weeklyScale(values,line){
@@ -535,7 +543,7 @@ function weeklyHistory(weeks){
   return `<article class="weekly-history-row" data-week="${w.id}">
    <div class="weekly-detail-row"><span><strong>${weekLabel(w)}</strong> · ${weeklyDates(w)}</span><strong class="weekly-${weekChartTone(w,change)}">${weeklyChartValue(w)}</strong></div>
    <div class="weekly-detail-row"><span>${w.workouts?weekCount(w,'workouts'):'Brak treningów'} · ${weekCount(w,'sets')}${w.inProgress?' · W trakcie':''}</span>${progress?'':`<span class="weekly-${weekChartTone(w,change)}" aria-label="Zmiana względem poprzedniego tygodnia">${weekChangeText(w,change)}</span>`}</div>
-   ${w.unknownConvention?'<div class="weekly-no-workouts">Starsze serie · zapisane kg</div>':''}${weeklyIssues(w)}
+   ${tonnageSetScope(w,key)}${w.unknownConvention?'<div class="weekly-no-workouts">Starsze serie · zapisane kg</div>':''}${weeklyIssues(w)}
   </article>`;
  }).join('')}`;
 }
@@ -628,7 +636,7 @@ function weeklySummary(week){
  <div class="weekly-date">${week?weeklyDates(week)+(week.inProgress?' · zmiany tymczasowe':' · zmiana tydzień do tygodnia'):'Brak zakończonych tygodni w historii'}</div>
  <div class="stat-grid">${weeklyTiles.map(([key,label,unit])=>{
   const change=weekDelta(week,key);
-  return `<div class="stat-tile weekly-tile" data-weekly-metric="${key}"><small>${label}</small><strong>${weekValue(week,key,unit)}</strong><span class="weekly-${weekChartTone(week,change)}">${weekDeltaLabel(change)}</span></div>`;
+  return `<div class="stat-tile weekly-tile" data-weekly-metric="${key}"><small>${label}</small><strong>${weekValue(week,key,unit)}</strong><span class="weekly-${weekChartTone(week,change)}">${weekDeltaLabel(change)}</span>${tonnageSetScope(week,key)}</div>`;
  }).join('')}</div>
  ${week&&!week.workouts?'<p class="hint">Brak treningów w tym tygodniu.</p>':''}${week?weeklyIssues(week):''}`;
 }
@@ -711,7 +719,7 @@ function cycleSummary(cycle){
  <div class="weekly-date">${cycleDates(cycle)} · ${cycleWorkoutNote(cycle)} · ${cycle.durationDays} ${cycle.durationDays===1?'dzień':'dni'}</div>
  <div class="stat-grid">${cycleTiles.map(([key,label,unit])=>{
   const change=cycleDelta(cycle,key);
-  return `<div class="stat-tile weekly-tile" data-cycle-metric="${key}"><small>${label}</small><strong>${weekValue(cycle,key,unit)}</strong><span class="weekly-${cycleTone(cycle,change)}">${cycleChangeText(cycle,key)}</span></div>`;
+  return `<div class="stat-tile weekly-tile" data-cycle-metric="${key}"><small>${label}</small><strong>${weekValue(cycle,key,unit)}</strong><span class="weekly-${cycleTone(cycle,change)}">${cycleChangeText(cycle,key)}</span>${tonnageSetScope(cycle,key)}</div>`;
  }).join('')}</div>
  ${notes.length?`<p class="hint cycle-meta">${esc(notes.join(' · '))}</p>`:''}
  ${weeklyIssues(cycle)}`;
@@ -735,6 +743,7 @@ function cycleChartDetail(cycle){
   progress?'Względem poprzedniego pełnego cyklu':weekPercent(change);
  return `<div class="weekly-detail-row"><span><strong>${cycleLabel(cycle)}</strong> · ${cycleDates(cycle)}</span><strong class="weekly-${cycleTone(cycle,change)}">${cycleChartValue(cycle)}</strong></div>
  <div class="weekly-detail-row"><span>${cycleWorkoutNote(cycle)} · ${weekCount(cycle,'sets')}</span><span>${comparison}</span></div>
+ ${tonnageSetScope(cycle,key)}
  ${notes.length?`<div class="weekly-no-workouts">${esc(notes.join(' · '))}</div>`:''}`;
 }
 
@@ -827,7 +836,7 @@ function cycleHistory(cycles){
     <div class="weekly-detail-row"><span><strong>${cycleLabel(c)}</strong> · ${cycleDates(c)}</span><strong class="weekly-${cycleTone(c,change)}">${cycleChartValue(c)}</strong></div>
     <div class="weekly-detail-row"><span>${cycleWorkoutNote(c)} · ${weekCount(c,'sets')} · ${c.durationDays} ${c.durationDays===1?'dzień':'dni'}</span>${progress?'':`<span class="weekly-${cycleTone(c,change)}" aria-label="Zmiana względem poprzedniego pełnego cyklu">${cycleChangeText(c,key)}</span>`}</div>
     ${notes.length?`<div class="weekly-no-workouts">${esc(notes.join(' · '))}</div>`:''}
-    ${c.unknownConvention?'<div class="weekly-no-workouts">Starsze serie · zapisane kg</div>':''}${weeklyIssues(c)}
+    ${tonnageSetScope(c,key)}${c.unknownConvention?'<div class="weekly-no-workouts">Starsze serie · zapisane kg</div>':''}${weeklyIssues(c)}
    </article>`;
   }).join('')}`:'<p class="hint">Brak zakończonych cykli w historii.</p>';
  const incompleteHtml=pastIncomplete.length?`<div class="cycle-incomplete-history"><h3>Nieukończone fragmenty</h3><p class="hint">Pominięte w porównaniach zakończonych cykli.</p>${[...pastIncomplete].reverse().map(c=>`<article class="weekly-history-row cycle-incomplete-row" data-cycle-incomplete="${c.id}">

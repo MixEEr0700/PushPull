@@ -92,6 +92,21 @@ export function entryTotals(data,entry,snapshot=snapshotFor(data,entry.sessionId
 const VOLUME_METRICS=['tonnage','sets','reps'];
 const WEEK_METRICS=[...METRICS,'tonnagePerSet'];
 
+function expectedResults(data,session,positions,legacyExercises){
+ // Open positions such as Brzuch and Łydka do not require a result.
+ if(positions.length)return positions.filter(p=>p.setState!=='unspecified').map(p=>({id:p.exerciseId,name:p.label}));
+ if(legacyExercises.length)return legacyExercises.map(e=>({id:e.id,name:e.name??e.id}));
+ if(Array.isArray(session.sourceExerciseIds)&&session.sourceExerciseIds.length)return session.sourceExerciseIds.map(id=>({
+  id,name:data.exercises?.[session.type]?.find(e=>e.id===id)?.name??id
+ }));
+ return null;
+}
+
+function unresolvedResults(session,expected,recordedIds,skippedIds){
+ if(!expected)return recordedIds.size?[]:[{name:session.type}];
+ return expected.filter(e=>!recordedIds.has(e.id)&&!skippedIds.has(e.id));
+}
+
 function weeklyResult(data,entry,snapshot,position){
  const native=structuredSnapshot(snapshot)&&entry.performance?.version===2;
  const totals=entryTotals(data,entry,snapshot);
@@ -157,16 +172,13 @@ export function weeklyStats(data,planId,{from,to,today=warsawDate(),catalog=null
   const positions=snapshot?.model.positions.filter(p=>p.planVersionId===snapshot.planVersionId&&p.unitId===snapshot.unitId)??[];
   const legacyExercises=recordedVersion(catalog,session)?.exercises??[];
   w.workouts++;
-  if(!entries.length){
-   // A plan gives historical labels, not evidence that an unlogged set was performed.
-   const expected=positions.length?positions.map(p=>({id:p.exerciseId,name:p.label})):legacyExercises;
-   const unresolved=expected.filter(e=>!(session.skippedExerciseIds??[]).includes(e.id));
-   if(!expected.length||unresolved.length){
-    for(const k of VOLUME_METRICS)w.missing[k]++;
-    for(const e of unresolved.length?unresolved:[{name:session.type}]){
-     w.issues.push({date:session.date,exercise:e.name,reason:'no-results'});
-    }
-   }
+  const expected=expectedResults(data,session,positions,legacyExercises);
+  const recordedIds=new Set(entries.map(e=>e.exerciseId));
+  const skippedIds=new Set(Array.isArray(session.skippedExerciseIds)?session.skippedExerciseIds:[]);
+  const unresolved=unresolvedResults(session,expected,recordedIds,skippedIds);
+  if(unresolved.length){
+   for(const k of VOLUME_METRICS)w.missing[k]++;
+   for(const e of unresolved)w.issues.push({date:session.date,exercise:e.name,reason:'no-results'});
   }
   for(const entry of entries){
    const position=positions.find(p=>p.id===entry.journalPositionId&&entry.journalSnapshotId===snapshot.id&&p.exerciseId===entry.exerciseId&&p.variantId===entry.journalVariantId);
@@ -262,27 +274,14 @@ function aggregateCycleSessions(data,group,unitOrder,catalog,entriesBySession){
    });
   }
   cycle.workouts++;
-  // Open positions (setState === 'unspecified', e.g. Brzuch / Łydka) are optional
-  // and must never block statistics or produce false no-results errors when unlogged.
-  const specifiedExpected=positions.length?positions.filter(p=>p.setState!=='unspecified').map(p=>({id:p.exerciseId,name:p.label})):
-   legacyExercises.length?legacyExercises.map(e=>({id:e.id,name:e.name??e.id})):
-   Array.isArray(session.sourceExerciseIds)&&session.sourceExerciseIds.length?session.sourceExerciseIds.map(id=>({id,name:data.exercises?.[session.type]?.find(e=>e.id===id)?.name??id})):[];
-  if(!positions.length&&!specifiedExpected.length){
-   cycle.unverifiedCompleteness=true;
-   if(!entries.length){
-    cycle.hasInvalidData=true;
-    for(const k of VOLUME_METRICS)cycle.missing[k]++;
-    cycle.issues.push({date:session.date,exercise:session.type,reason:'no-results'});
-   }
-  }else if(!entries.length){
-   const unresolved=specifiedExpected.filter(e=>!skippedIds.has(e.id));
-   if(unresolved.length){
-    cycle.hasInvalidData=true;
-    for(const e of unresolved){
-     for(const k of VOLUME_METRICS)cycle.missing[k]++;
-     cycle.issues.push({date:session.date,exercise:e.name,reason:'no-results'});
-    }
-   }
+  const expected=expectedResults(data,session,positions,legacyExercises);
+  if(!expected)cycle.unverifiedCompleteness=true;
+  const unresolved=unresolvedResults(session,expected,recordedIds,skippedIds);
+  // A partial log can still show its recorded volume change.
+  if(!entries.length&&unresolved.length)cycle.hasInvalidData=true;
+  for(const e of unresolved){
+   for(const k of VOLUME_METRICS)cycle.missing[k]++;
+   cycle.issues.push({date:session.date,exercise:e.name,reason:'no-results'});
   }
   const convPairs=[];
   for(const entry of entries){

@@ -315,25 +315,43 @@ test('REGRESSION PR #180 #1: legacy sessions without structure snapshots stay ra
  assert.ok(Math.abs(r.completed[1].delta.tonnage.percent-100)<1e-9);
 });
 
-test('HOTFIX: unlogged open positions (Brzuch/Łydka) never block stats or create false no-results errors',async()=>{
+test('matching partial V2 cycles expose missing planned results and keep the recorded +10% change',async()=>{
  const d=fresh();activate(d,'2026-10-01T08:00:00.000Z');
- // No skippedExerciseIds anywhere! Only main exercises logged, Brzuch/Łydka omitted.
- for(const [type,date] of [['PUSH A','2026-10-01'],['PULL A','2026-10-02'],['PUSH B','2026-10-03'],['PULL B','2026-10-04']]){
-  await addV2Session(d,type,date,{kg:50,reps:10,sets:2,skipOtherExercises:false});
+ for(const [kg,days] of [[50,[1,2,3,4]],[55,[8,9,10,11]]]){
+  for(const [i,type] of Object.keys(EXERCISE_BY_TYPE).entries()){
+   const date='2026-10-'+String(days[i]).padStart(2,'0');
+   await addV2Session(d,type,date,{kg,skipOtherExercises:false});
+  }
  }
- for(const [type,date] of [['PUSH A','2026-10-08'],['PULL A','2026-10-09'],['PUSH B','2026-10-10'],['PULL B','2026-10-11']]){
-  await addV2Session(d,type,date,{kg:55,reps:10,sets:2,skipOtherExercises:false});
+ const options={today:'2026-10-15'};
+ const before=structuredClone(d);
+ const {completed:[first,second]}=cycleStats(d,PLAN_ID,options);
+ for(const [cycle,date] of [[first,'2026-10-01'],[second,'2026-10-08']]){
+  assert.equal(cycle.issues.filter(i=>i.date===date&&i.reason==='no-results').length,6);
+  assert.ok(cycle.issues.every(i=>!['Brzuch','Łydka'].includes(i.exercise)));
  }
- const r=cycleStats(d,PLAN_ID,{today:'2026-10-15'});
- assert.equal(r.completed.length,2);
- assert.equal(r.completed[0].missing.tonnage,0);
- assert.equal(r.completed[1].missing.tonnage,0);
- assert.deepEqual(r.completed[0].issues,[]);
- assert.deepEqual(r.completed[1].issues,[]);
- assert.equal(r.completed[1].tonnageSets,8);
- assert.equal(r.completed[1].tonnagePerSet,550);
- assert.equal(r.completed[1].comparable,true);
- assert.ok(Math.abs(r.completed[1].delta.tonnage.percent-10)<1e-9);
+ assert.deepEqual([first.tonnage,second.tonnage],[4000,4400]);
+ assert.equal(second.comparable,false);
+ assert.deepEqual(second.incomparableReasons,['missing-data']);
+ assert.ok(Math.abs(second.delta.tonnage.percent-10)<1e-9);
+ const week=weeklyStats(d,PLAN_ID,options).rows.findLast(w=>!w.inProgress);
+ assert.deepEqual(week.issues,second.issues);
+ assert.equal(week.delta.tonnage,null);
+ assert.deepEqual(d,before);
+
+ // Explicitly skipped planned exercises resolve the gaps while open exercises
+ // remain unlogged and are not marked as skipped.
+ for(const session of d.sessions){
+  const snapshot=d.trainingJournal.sessionSnapshots.find(s=>s.id===session.journalSnapshotId);
+  session.skippedExerciseIds=snapshot.model.positions
+   .filter(p=>p.unitId===snapshot.unitId&&p.setState==='specified'&&p.exerciseId!==EXERCISE_BY_TYPE[session.type])
+   .map(p=>p.exerciseId);
+ }
+ const resolved=cycleStats(d,PLAN_ID,options).completed[1];
+ assert.deepEqual(resolved.issues,[]);
+ assert.equal(resolved.tonnagePerSet,550);
+ assert.equal(resolved.comparable,true);
+ assert.deepEqual(weeklyStats(d,PLAN_ID,options).rows.flatMap(w=>w.issues),[]);
 });
 
 test('FIX-02 REGRESSION: PUSH-A-1 vs PUSH-A-2 with remaining exercises skipped (4000 vs 8000 kg) marks incomparable scope',async()=>{
@@ -395,11 +413,11 @@ test('HOTFIX: load convention change between cycles marks convention-changed whi
  const d=fresh();activate(d,'2026-10-01T08:00:00.000Z');
  // Cycle 1: PUSH-A-1 with machine-indication
  for(const [type,date] of [['PUSH A','2026-10-01'],['PULL A','2026-10-02'],['PUSH B','2026-10-03'],['PULL B','2026-10-04']]){
-  await addV2Session(d,type,date,{kg:50,reps:10,sets:2,skipOtherExercises:false});
+  await addV2Session(d,type,date,{kg:50,reps:10,sets:2,skipOtherExercises:true});
  }
  // Cycle 2: PUSH-A-1 explicitly changed to per-implement
  for(const [type,date] of [['PUSH A','2026-10-08'],['PULL A','2026-10-09'],['PUSH B','2026-10-10'],['PULL B','2026-10-11']]){
-  const s=await addV2Session(d,type,date,{kg:50,reps:10,sets:2,skipOtherExercises:false});
+  const s=await addV2Session(d,type,date,{kg:50,reps:10,sets:2,skipOtherExercises:true});
   if(type==='PUSH A'){
    const e=d.entries.find(x=>x.sessionId===s.id);
    e.performance.loadConvention.basis='per-implement';

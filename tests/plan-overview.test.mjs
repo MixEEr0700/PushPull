@@ -17,6 +17,15 @@ async function session(d,type,date,ids,status='done'){
  }
  return s;
 }
+function skipOtherExercises(d){
+ for(const session of d.sessions){
+  const snapshot=d.trainingJournal.sessionSnapshots.find(s=>s.id===session.journalSnapshotId);
+  const recorded=new Set(d.entries.filter(e=>e.sessionId===session.id).map(e=>e.exerciseId));
+  session.skippedExerciseIds=snapshot.model.positions
+   .filter(p=>p.unitId===snapshot.unitId&&p.setState==='specified'&&!recorded.has(p.exerciseId))
+   .map(p=>p.exerciseId);
+ }
+}
 
 test('ISO weeks cross calendar year and DST; current day is Europe/Warsaw',()=>{
  assert.deepEqual(weekOf('2021-01-01'),{id:'2020-W53',from:'2020-12-28',to:'2021-01-03'});
@@ -32,7 +41,9 @@ test('weekly totals use each actual side/segment once, drops count one set, A/B 
  await session(d,'PULL B','2021-01-04',['PULL-B-6-SKI','PULL-B-6-SHRUGS']);await session(d,'PUSH A','2021-01-18',['PUSH-A-3']);
  await session(d,'PUSH A','2021-01-05',['PUSH-A-3'],'active');
  const p=incoming();d=stageActivation(stagePlan(d,p,'owner'),p.planVersion.id,'2021-01-01T12:00:00.000Z');
- await session(d,'TEST-B','2021-01-04',['TEST-5']);const before=structuredClone(d);
+ await session(d,'TEST-B','2021-01-04',['TEST-5']);
+ skipOtherExercises(d);
+ const before=structuredClone(d);
  const r=weeklyStats(d,PLAN_ID,{from:'2020-12-28',to:'2021-01-24',today:'2021-01-20'});
  assert.deepEqual(r.rows.map(w=>[w.id,w.tonnage,w.sets,w.reps,w.workouts]),[['2020-W53',1920,9,96,2],['2021-W01',640,4,32,1],['2021-W02',0,0,0,0],['2021-W03',480,3,24,1]]);
  assert.equal(r.rows[1].delta.tonnage.absolute,-1280);assert.equal(r.rows[2].delta.tonnage.percent,-100);assert.equal(r.rows[3].partial,true);assert.equal(r.rows[3].delta.tonnage,null);
@@ -176,6 +187,7 @@ test('weekly external load respects both, L/P, drops, back-offs and an explicit 
  const historical='Nazwa zachowana w treningu';
  d.trainingJournal.sessionSnapshots.find(s=>s.sessionId===third.id).model.positions.find(p=>p.id===unknown.journalPositionId).label=historical;
  unknown.performance.conventionExplicit=true;
+ skipOtherExercises(d);
  const before=structuredClone(d);
  const {rows:[complete,incomplete,current]}=weeklyStats(d,PLAN_ID,{today:'2026-12-10'});
 
