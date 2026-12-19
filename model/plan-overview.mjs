@@ -212,14 +212,17 @@ function sessionStructureKey(data,session,catalog){
  const saved=snapshotFor(data,session.id),snapshot=saved?.id===session.journalSnapshotId?saved:null;
  if(snapshot){
   const positions=snapshot.model.positions.filter(p=>p.planVersionId===snapshot.planVersionId&&p.unitId===snapshot.unitId);
+  if(!positions.length)return null;
   const setCounts=new Map();
   for(const s of snapshot.model.sets??[])setCounts.set(s.positionId,(setCounts.get(s.positionId)??0)+1);
-  return positions.map(p=>p.exerciseId+':'+(setCounts.get(p.id)??0)).sort().join(',');
+  if(positions.some(p=>!setCounts.has(p.id)&&p.setState!=='unspecified'))return null;
+  return positions.map(p=>p.exerciseId+':'+(p.setState==='unspecified'?'unspecified':setCounts.get(p.id))).sort().join(',');
  }
  const legacy=recordedVersion(catalog,session)?.exercises;
- if(Array.isArray(legacy)&&legacy.length)return legacy.map(e=>e.id+':'+(e.sets??'')).sort().join(',');
- if(Array.isArray(session.sourceExerciseIds)&&session.sourceExerciseIds.length)return session.sourceExerciseIds.slice().sort().join(',');
- return 'legacy';
+ if(Array.isArray(legacy)&&legacy.length&&legacy.every(e=>Number.isInteger(Number(e.sets))&&Number(e.sets)>0)){
+  return legacy.map(e=>e.id+':'+Number(e.sets)).sort().join(',');
+ }
+ return null;
 }
 
 function aggregateCycleSessions(data,group,unitOrder,catalog,entriesBySession){
@@ -236,6 +239,7 @@ function aggregateCycleSessions(data,group,unitOrder,catalog,entriesBySession){
   missing:Object.fromEntries(WEEK_METRICS.map(k=>[k,0])),
   issues:[],unknownConvention:0,additionalLoadTonnage:0,recordedSledTonnage:0,
   isBaseline:false,comparable:true,incomparableReasons:[],
+  structureVerified:true,unverifiedCompleteness:false,
   structureSignature:null,
   delta:Object.fromEntries(WEEK_METRICS.map(k=>[k,null]))
  };
@@ -245,14 +249,26 @@ function aggregateCycleSessions(data,group,unitOrder,catalog,entriesBySession){
   const saved=snapshotFor(data,session.id),snapshot=saved?.id===session.journalSnapshotId?saved:null;
   const positions=snapshot?.model.positions.filter(p=>p.planVersionId===snapshot.planVersionId&&p.unitId===snapshot.unitId)??[];
   const legacyExercises=recordedVersion(catalog,session)?.exercises??[];
-  if(!unitSigs.has(session.type))unitSigs.set(session.type,sessionStructureKey(data,session,catalog));
+  const sig=sessionStructureKey(data,session,catalog);
+  if(sig===null)cycle.structureVerified=false;
+  else if(!unitSigs.has(session.type))unitSigs.set(session.type,sig);
   cycle.workouts++;
-  if(!entries.length){
-   const expected=positions.length?positions.map(p=>({id:p.exerciseId,name:p.label})):legacyExercises;
-   const unresolved=expected.filter(e=>!(session.skippedExerciseIds??[]).includes(e.id));
-   if(!expected.length||unresolved.length){
+  const expected=positions.length?positions.map(p=>({id:p.exerciseId,name:p.label})):
+   legacyExercises.length?legacyExercises.map(e=>({id:e.id,name:e.name??e.id})):
+   Array.isArray(session.sourceExerciseIds)&&session.sourceExerciseIds.length?session.sourceExerciseIds.map(id=>({id,name:data.exercises?.[session.type]?.find(e=>e.id===id)?.name??id})):[];
+  if(!expected.length){
+   cycle.unverifiedCompleteness=true;
+   if(!entries.length){
     for(const k of VOLUME_METRICS)cycle.missing[k]++;
-    for(const e of unresolved.length?unresolved:[{name:session.type}]){
+    cycle.issues.push({date:session.date,exercise:session.type,reason:'no-results'});
+   }
+  }else{
+   const recordedIds=new Set(entries.map(e=>e.exerciseId));
+   const skippedIds=new Set(Array.isArray(session.skippedExerciseIds)?session.skippedExerciseIds:[]);
+   const unresolved=expected.filter(e=>!recordedIds.has(e.id)&&!skippedIds.has(e.id));
+   if(unresolved.length){
+    for(const e of unresolved){
+     for(const k of VOLUME_METRICS)cycle.missing[k]++;
      cycle.issues.push({date:session.date,exercise:e.name,reason:'no-results'});
     }
    }
@@ -273,7 +289,7 @@ function aggregateCycleSessions(data,group,unitOrder,catalog,entriesBySession){
  }
  cycle.missing.tonnagePerSet=cycle.missing.tonnage+cycle.missing.sets;
  if(!cycle.missing.tonnagePerSet&&cycle.sets>0)cycle.tonnagePerSet=cycle.tonnage/cycle.sets;
- cycle.structureSignature=unitOrder.map(u=>u+'='+(unitSigs.get(u)??'')).join('|');
+ cycle.structureSignature=cycle.structureVerified?unitOrder.map(u=>u+'='+(unitSigs.get(u)??'')).join('|'):null;
  return cycle;
 }
 
@@ -359,6 +375,12 @@ export function cycleStats(data,planId,{from,to,today=warsawDate(),catalog=null}
    }else if(cycle.hasRepeats||previousComplete.hasRepeats){
     cycle.comparable=false;
     cycle.incomparableReasons.push('repeated-session');
+   }else if(!cycle.structureVerified||!previousComplete.structureVerified||!cycle.structureSignature||!previousComplete.structureSignature){
+    cycle.comparable=false;
+    cycle.incomparableReasons.push('unverified-structure');
+   }else if(cycle.unverifiedCompleteness||previousComplete.unverifiedCompleteness){
+    cycle.comparable=false;
+    cycle.incomparableReasons.push('missing-data');
    }else if(cycle.structureSignature!==previousComplete.structureSignature){
     cycle.comparable=false;
     cycle.incomparableReasons.push('structure-changed');

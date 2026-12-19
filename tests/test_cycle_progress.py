@@ -45,7 +45,9 @@ class CycleProgress(BrowserHarness):
             for(const [type,date,kg] of workouts){
               const s={id:crypto.randomUUID(),date,status:'done',seq:data.sessions.length+1,type};
               data.sessions.push(s);await j.startSession(data,s,date+'T10:00:00.000Z');
-              const ex=v.views(data.trainingJournal.model,v.PLAN_ID,type,data).find(e=>e.id===exByType[type]);
+              const unitExercises=v.views(data.trainingJournal.model,v.PLAN_ID,type,data);
+              const ex=unitExercises.find(e=>e.id===exByType[type]);
+              s.skippedExerciseIds=unitExercises.filter(e=>e.id!==ex.id).map(e=>e.id);
               const performance=p.newPerformance(ex);
               const side=performance.rows[0]?.side??null;
               performance.rows=Array.from({length:2},()=>({

@@ -643,10 +643,12 @@ function statsModeSwitch(){
 const cycleTiles=[['tonnage','Tonaż cyklu','kg'],['tonnagePerSet','Tonaż na serię','kg'],['sets','Liczba serii',''],['reps','Liczba powtórzeń','']];
 const cycleReasons={
  'repeated-session':'powtórzony typ sesji',
+ 'unverified-structure':'niepotwierdzona struktura planu / brak snapshotu',
  'structure-changed':'zmiana planu, ćwiczeń lub liczby serii',
  'missing-data':'brak pełnych wyników',
  'zero-base':'zerowy tonaż w cyklu bazowym'
 };
+const cycleIncomparable=cycle=>cycle.incomparableReasons.some(r=>r==='repeated-session'||r==='unverified-structure'||r==='structure-changed'||r==='missing-data');
 const cycleLabel=cycle=>cycle.complete?'Cykl '+cycle.number:'Nieukończony cykl';
 const cycleDates=cycle=>weeklyDates(cycle);
 const cycleProgressCount=cycle=>`${cycle.uniqueUnits}/${cycle.targetUnits} ${weeklyCountLabels.workouts[weeklyPlural.select(cycle.targetUnits)]}`;
@@ -662,7 +664,7 @@ const cycleChangeText=(cycle,key)=>{
  if(!cycle)return '—';
  if(!cycle.complete)return 'Nieukończony';
  if(cycle.isBaseline)return 'Cykl bazowy';
- if(cycle.incomparableReasons.includes('repeated-session')||cycle.incomparableReasons.includes('structure-changed'))return 'Nieporównywalny';
+ if(cycleIncomparable(cycle))return 'Nieporównywalny';
  const d=cycle.delta?.[key];
  if(!d||d.percent===null){
   if(d&&key==='tonnage'&&cycle.incomparableReasons.includes('zero-base'))return 'Brak bazy (0 kg)';
@@ -726,7 +728,7 @@ function cycleChartDetail(cycle){
  const key=cycleChartKey(),change=cycleDelta(cycle,key),progress=cycleMetric==='progress';
  const notes=cycleMetaNotes(cycle);
  const comparison=cycle.isBaseline?'Cykl bazowy · bez procentowego progresu':
-  cycle.incomparableReasons.includes('repeated-session')||cycle.incomparableReasons.includes('structure-changed')?'Nieporównywalny z poprzednim pełnym cyklem':
+  cycleIncomparable(cycle)?'Nieporównywalny z poprzednim pełnym cyklem':
   change===null?'Brak porównania z poprzednim pełnym cyklem':
   progress?'Względem poprzedniego pełnego cyklu':weekPercent(change);
  return `<div class="weekly-detail-row"><span><strong>${cycleLabel(cycle)}</strong> · ${cycleDates(cycle)}</span><strong class="weekly-${cycleTone(cycle,change)}">${cycleChartValue(cycle)}</strong></div>

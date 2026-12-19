@@ -18,12 +18,14 @@ function fresh(){
  return d;
 }
 
-async function addV2Session(d,type,date,{kg='20',reps='10',sets=2,exerciseId=EXERCISE_BY_TYPE[type],status='done',skipEntry=false}={}){
+async function addV2Session(d,type,date,{kg='20',reps='10',sets=2,exerciseId=EXERCISE_BY_TYPE[type],status='done',skipEntry=false,skipOtherExercises=true}={}){
  const s={id:crypto.randomUUID(),type,date,status,seq:d.sessions.length+1};
  d.sessions.push(s);
  await startSession(d,s,date+'T10:00:00.000Z');
  if(!skipEntry){
-  const ex=views(d.trainingJournal.model,d.trainingJournal.activePlanVersionId,type,d).find(e=>e.id===exerciseId);
+  const unitExercises=views(d.trainingJournal.model,d.trainingJournal.activePlanVersionId,type,d);
+  const ex=unitExercises.find(e=>e.id===exerciseId);
+  if(skipOtherExercises)s.skippedExerciseIds=unitExercises.filter(e=>e.id!==exerciseId).map(e=>e.id);
   const p=newPerformance(ex);
   const side=p.rows[0]?.side??null;
   p.rows=Array.from({length:sets},()=>({
@@ -260,24 +262,83 @@ test('plan isolation and snapshot structure changes prevent misleading compariso
  assert.equal(v3.incomplete.length,0);
 });
 
-test('empty data and zero tonnage base never produce NaN, Infinity or misleading percentages',()=>{
+test('empty data and zero tonnage base never produce NaN, Infinity or misleading percentages',async()=>{
  const empty=cycleStats({sessions:[],entries:[]},UNASSIGNED,{today:'2026-10-15'});
  assert.deepEqual(empty.completed,[]);
  assert.deepEqual(empty.incomplete,[]);
  assert.equal(empty.activeIncomplete,null);
  assert.equal(empty.totals.tonnage,0);
 
- const d={sessions:[],entries:[]};
+ const d=fresh();activate(d,'2026-10-01T08:00:00.000Z');
  for(const [type,date] of [['PUSH A','2026-10-01'],['PULL A','2026-10-02'],['PUSH B','2026-10-03'],['PULL B','2026-10-04']]){
-  addLegacy(d,type,date,{kg:0,reps:10,sets:2});
+  await addV2Session(d,type,date,{kg:0,reps:10,sets:2});
  }
  for(const [type,date] of [['PUSH A','2026-10-08'],['PULL A','2026-10-09'],['PUSH B','2026-10-10'],['PULL B','2026-10-11']]){
-  addLegacy(d,type,date,{kg:50,reps:10,sets:2});
+  await addV2Session(d,type,date,{kg:50,reps:10,sets:2});
  }
- const r=cycleStats(d,UNASSIGNED,{today:'2026-10-15'});
+ const r=cycleStats(d,PLAN_ID,{today:'2026-10-15'});
  assert.equal(r.completed[0].tonnage,0);
  assert.equal(r.completed[0].tonnagePerSet,0);
  assert.equal(r.completed[1].delta.tonnage.percent,null);
  assert.equal(r.completed[1].delta.tonnagePerSet.percent,null);
  assert.ok(r.completed[1].incomparableReasons.includes('zero-base'));
+});
+
+test('REGRESSION PR #180 #1: legacy sessions without structure snapshots stay raw-summed but never comparable',()=>{
+ const d={sessions:[],entries:[]};
+ // Cycle 1: legacy without snapshots, 1 exercise per unit at 50 kg x 10 x 2 = 4000 kg
+ for(const [type,date] of [['PUSH A','2026-10-01'],['PULL A','2026-10-02'],['PUSH B','2026-10-03'],['PULL B','2026-10-04']]){
+  addLegacy(d,type,date,{kg:50,reps:10,sets:2});
+ }
+ // Cycle 2: legacy without snapshots, changed exercise ID & doubled tonnage = 8000 kg
+ for(const [type,date] of [['PUSH A','2026-10-08'],['PULL A','2026-10-09'],['PUSH B','2026-10-10'],['PULL B','2026-10-11']]){
+  const s={id:crypto.randomUUID(),type,date,status:'done',seq:d.sessions.length+1};
+  d.sessions.push(s);
+  d.entries.push({
+   id:crypto.randomUUID(),sessionId:s.id,exerciseId:type+'-OTHER',
+   kg:'100',reps:'10',series:[{kg:100,reps:10},{kg:100,reps:10}]
+  });
+ }
+ const r=cycleStats(d,UNASSIGNED,{today:'2026-10-15'});
+ assert.equal(r.completed.length,2);
+ // Raw totals are preserved (not hidden!)
+ assert.equal(r.completed[0].tonnage,4000);
+ assert.equal(r.completed[1].tonnage,8000);
+ assert.equal(r.completed[0].structureVerified,false);
+ assert.equal(r.completed[0].structureSignature,null);
+ assert.equal(r.completed[1].structureVerified,false);
+ assert.equal(r.completed[1].structureSignature,null);
+ // Comparability MUST be false with NO misleading +100% delta
+ assert.equal(r.completed[1].comparable,false);
+ assert.ok(r.completed[1].incomparableReasons.includes('unverified-structure'));
+ assert.equal(r.completed[1].delta.tonnage,null);
+ assert.equal(r.completed[1].delta.tonnagePerSet,null);
+ assert.equal(r.completed[1].delta.sets,null);
+ assert.equal(r.completed[1].delta.reps,null);
+});
+
+test('REGRESSION PR #180 #2: session with partial logged exercises flags missing expected exercises and hides percentage',async()=>{
+ const d=fresh();activate(d,'2026-10-01T08:00:00.000Z');
+ // Cycle 1: complete (all other expected exercises explicitly skipped)
+ for(const [type,date] of [['PUSH A','2026-10-01'],['PULL A','2026-10-02'],['PUSH B','2026-10-03'],['PULL B','2026-10-04']]){
+  await addV2Session(d,type,date,{kg:50,reps:10,sets:2,skipOtherExercises:true});
+ }
+ // Cycle 2: PUSH A has 1 logged entry, remaining expected exercises are NOT logged and NOT skipped
+ await addV2Session(d,'PUSH A','2026-10-08',{kg:60,reps:10,sets:2,skipOtherExercises:false});
+ for(const [type,date] of [['PULL A','2026-10-09'],['PUSH B','2026-10-10'],['PULL B','2026-10-11']]){
+  await addV2Session(d,type,date,{kg:60,reps:10,sets:2,skipOtherExercises:true});
+ }
+ const r=cycleStats(d,PLAN_ID,{today:'2026-10-15'});
+ assert.equal(r.completed.length,2);
+ // Raw logged tonnage of Cycle 2 is still preserved as descriptive data
+ assert.equal(r.completed[1].tonnage,4800);
+ assert.ok(r.completed[1].missing.tonnage>0);
+ assert.ok(r.completed[1].issues.some(i=>i.reason==='no-results'&&i.date==='2026-10-08'));
+ // Comparability MUST be false with NO misleading percentage
+ assert.equal(r.completed[1].comparable,false);
+ assert.ok(r.completed[1].incomparableReasons.includes('missing-data'));
+ assert.equal(r.completed[1].delta.tonnage,null);
+ assert.equal(r.completed[1].delta.tonnagePerSet,null);
+ assert.equal(r.completed[1].delta.sets,null);
+ assert.equal(r.completed[1].delta.reps,null);
 });
