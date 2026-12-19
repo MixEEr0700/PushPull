@@ -342,3 +342,88 @@ test('REGRESSION PR #180 #2: session with partial logged exercises flags missing
  assert.equal(r.completed[1].delta.sets,null);
  assert.equal(r.completed[1].delta.reps,null);
 });
+
+test('FIX-02 REGRESSION: PUSH-A-1 vs PUSH-A-2 with remaining exercises skipped (4000 vs 8000 kg) has no % progress',async()=>{
+ const d=fresh();activate(d,'2026-10-01T08:00:00.000Z');
+ // Cycle 1: PUSH-A-1, PULL-A-1, PUSH-B-1, PULL-B-1 at 50 kg x 10 x 2 = 4000 kg
+ for(const [type,date] of [['PUSH A','2026-10-01'],['PULL A','2026-10-02'],['PUSH B','2026-10-03'],['PULL B','2026-10-04']]){
+  await addV2Session(d,type,date,{kg:50,reps:10,sets:2,skipOtherExercises:true});
+ }
+ // Cycle 2: PUSH-A-2 (instead of PUSH-A-1!) at 250 kg x 10 x 2 = 5000 kg + 3x1000 kg = 8000 kg
+ await addV2Session(d,'PUSH A','2026-10-08',{exerciseId:'PUSH-A-2',kg:250,reps:10,sets:2,skipOtherExercises:true});
+ for(const [type,date] of [['PULL A','2026-10-09'],['PUSH B','2026-10-10'],['PULL B','2026-10-11']]){
+  await addV2Session(d,type,date,{kg:50,reps:10,sets:2,skipOtherExercises:true});
+ }
+ const r=cycleStats(d,PLAN_ID,{today:'2026-10-15'});
+ assert.equal(r.completed.length,2);
+ // Raw totals preserved
+ assert.equal(r.completed[0].tonnage,4000);
+ assert.equal(r.completed[1].tonnage,8000);
+ assert.equal(r.completed[1].sets,8);
+ assert.equal(r.completed[1].reps,80);
+ // Explicit skips are NOT missing results
+ assert.equal(r.completed[0].missing.tonnage,0);
+ assert.equal(r.completed[1].missing.tonnage,0);
+ assert.deepEqual(r.completed[0].issues,[]);
+ assert.deepEqual(r.completed[1].issues,[]);
+ // Verified structure, yet NOT comparable due to different performed/skipped exercises
+ assert.equal(r.completed[0].structureVerified,true);
+ assert.equal(r.completed[1].structureVerified,true);
+ assert.equal(r.completed[1].comparable,false);
+ assert.deepEqual(r.completed[1].incomparableReasons,['different-exercises']);
+ assert.equal(r.completed[1].delta.tonnage,null);
+ assert.equal(r.completed[1].delta.tonnagePerSet,null);
+ assert.equal(r.completed[1].delta.sets,null);
+ assert.equal(r.completed[1].delta.reps,null);
+});
+
+test('FIX-02 POSITIVE: identical performed and skipped exercises with verified structure allow valid % progress (even with manual order)',async()=>{
+ const d=fresh();activate(d,'2026-10-01T08:00:00.000Z');
+ // Cycle 1 (standard order): 4000 kg
+ for(const [type,date] of [['PUSH A','2026-10-01'],['PULL A','2026-10-02'],['PUSH B','2026-10-03'],['PULL B','2026-10-04']]){
+  await addV2Session(d,type,date,{kg:50,reps:10,sets:2,skipOtherExercises:true});
+ }
+ // Cycle 2 (manual order PUSH A -> PUSH B -> PULL A -> PULL B, identical exercises): 5000 kg (+25%)
+ for(const [type,date] of [['PUSH A','2026-10-08'],['PUSH B','2026-10-09'],['PULL A','2026-10-10'],['PULL B','2026-10-11']]){
+  await addV2Session(d,type,date,{kg:62.5,reps:10,sets:2,skipOtherExercises:true});
+ }
+ const r=cycleStats(d,PLAN_ID,{today:'2026-10-15'});
+ assert.equal(r.completed[1].manualOrder,true);
+ assert.equal(r.completed[1].missing.tonnage,0);
+ assert.deepEqual(r.completed[1].issues,[]);
+ assert.equal(r.completed[1].structureVerified,true);
+ assert.equal(r.completed[1].comparable,true);
+ assert.deepEqual(r.completed[1].incomparableReasons,[]);
+ assert.ok(Math.abs(r.completed[1].delta.tonnage.percent-25)<1e-9);
+ assert.ok(Math.abs(r.completed[1].delta.tonnagePerSet.percent-25)<1e-9);
+});
+
+test('FIX-02: different skips across multiple units and missing-vs-skipped distinction',async()=>{
+ const d=fresh();activate(d,'2026-10-01T08:00:00.000Z');
+ for(const [type,date] of [['PUSH A','2026-10-01'],['PULL A','2026-10-02'],['PUSH B','2026-10-03'],['PULL B','2026-10-04']]){
+  await addV2Session(d,type,date,{kg:50,reps:10,sets:2,skipOtherExercises:true});
+ }
+ // Cycle 2: different exercise in both PUSH A and PULL B (all others skipped)
+ await addV2Session(d,'PUSH A','2026-10-08',{exerciseId:'PUSH-A-2',kg:50,reps:10,sets:2,skipOtherExercises:true});
+ await addV2Session(d,'PULL A','2026-10-09',{kg:50,reps:10,sets:2,skipOtherExercises:true});
+ await addV2Session(d,'PUSH B','2026-10-10',{kg:50,reps:10,sets:2,skipOtherExercises:true});
+ await addV2Session(d,'PULL B','2026-10-11',{exerciseId:'PULL-B-2',kg:50,reps:10,sets:2,skipOtherExercises:true});
+ const r=cycleStats(d,PLAN_ID,{today:'2026-10-15'});
+ assert.equal(r.completed[1].tonnage,4000);
+ assert.equal(r.completed[1].missing.tonnage,0);
+ assert.equal(r.completed[1].comparable,false);
+ assert.deepEqual(r.completed[1].incomparableReasons,['different-exercises']);
+ assert.equal(r.completed[1].delta.tonnage,null);
+
+ // Cycle 3: same exercise as Cycle 2, but missing (not skipped) exercises -> missing-data
+ await addV2Session(d,'PUSH A','2026-10-15',{exerciseId:'PUSH-A-2',kg:50,reps:10,sets:2,skipOtherExercises:false});
+ await addV2Session(d,'PULL A','2026-10-16',{kg:50,reps:10,sets:2,skipOtherExercises:true});
+ await addV2Session(d,'PUSH B','2026-10-17',{kg:50,reps:10,sets:2,skipOtherExercises:true});
+ await addV2Session(d,'PULL B','2026-10-18',{exerciseId:'PULL-B-2',kg:50,reps:10,sets:2,skipOtherExercises:true});
+ const r2=cycleStats(d,PLAN_ID,{today:'2026-10-20'});
+ assert.equal(r2.completed[2].tonnage,4000);
+ assert.ok(r2.completed[2].missing.tonnage>0);
+ assert.equal(r2.completed[2].comparable,false);
+ assert.deepEqual(r2.completed[2].incomparableReasons,['missing-data']);
+ assert.equal(r2.completed[2].delta.tonnage,null);
+});

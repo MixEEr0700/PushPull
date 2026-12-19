@@ -645,10 +645,11 @@ const cycleReasons={
  'repeated-session':'powtórzony typ sesji',
  'unverified-structure':'niepotwierdzona struktura planu / brak snapshotu',
  'structure-changed':'zmiana planu, ćwiczeń lub liczby serii',
+ 'different-exercises':'różny zestaw wykonanych lub pominiętych ćwiczeń',
  'missing-data':'brak pełnych wyników',
  'zero-base':'zerowy tonaż w cyklu bazowym'
 };
-const cycleIncomparable=cycle=>cycle.incomparableReasons.some(r=>r==='repeated-session'||r==='unverified-structure'||r==='structure-changed'||r==='missing-data');
+const cycleIncomparable=cycle=>cycle.incomparableReasons.some(r=>r==='repeated-session'||r==='unverified-structure'||r==='structure-changed'||r==='different-exercises'||r==='missing-data');
 const cycleLabel=cycle=>cycle.complete?'Cykl '+cycle.number:'Nieukończony cykl';
 const cycleDates=cycle=>weeklyDates(cycle);
 const cycleProgressCount=cycle=>`${cycle.uniqueUnits}/${cycle.targetUnits} ${weeklyCountLabels.workouts[weeklyPlural.select(cycle.targetUnits)]}`;

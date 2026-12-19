@@ -240,10 +240,10 @@ function aggregateCycleSessions(data,group,unitOrder,catalog,entriesBySession){
   issues:[],unknownConvention:0,additionalLoadTonnage:0,recordedSledTonnage:0,
   isBaseline:false,comparable:true,incomparableReasons:[],
   structureVerified:true,unverifiedCompleteness:false,
-  structureSignature:null,
+  structureSignature:null,executionSignature:null,
   delta:Object.fromEntries(WEEK_METRICS.map(k=>[k,null]))
  };
- const unitSigs=new Map();
+ const unitSigs=new Map(),unitExec=new Map();
  for(const session of group.sessions){
   const entries=entriesBySession.get(session.id)??[];
   const saved=snapshotFor(data,session.id),snapshot=saved?.id===session.journalSnapshotId?saved:null;
@@ -252,6 +252,14 @@ function aggregateCycleSessions(data,group,unitOrder,catalog,entriesBySession){
   const sig=sessionStructureKey(data,session,catalog);
   if(sig===null)cycle.structureVerified=false;
   else if(!unitSigs.has(session.type))unitSigs.set(session.type,sig);
+  const recordedIds=new Set(entries.map(e=>e.exerciseId));
+  const skippedIds=new Set(Array.isArray(session.skippedExerciseIds)?session.skippedExerciseIds:[]);
+  if(!unitExec.has(session.type)){
+   unitExec.set(session.type,{
+    performed:[...recordedIds].sort().join(','),
+    skipped:[...skippedIds].sort().join(',')
+   });
+  }
   cycle.workouts++;
   const expected=positions.length?positions.map(p=>({id:p.exerciseId,name:p.label})):
    legacyExercises.length?legacyExercises.map(e=>({id:e.id,name:e.name??e.id})):
@@ -263,8 +271,6 @@ function aggregateCycleSessions(data,group,unitOrder,catalog,entriesBySession){
     cycle.issues.push({date:session.date,exercise:session.type,reason:'no-results'});
    }
   }else{
-   const recordedIds=new Set(entries.map(e=>e.exerciseId));
-   const skippedIds=new Set(Array.isArray(session.skippedExerciseIds)?session.skippedExerciseIds:[]);
    const unresolved=expected.filter(e=>!recordedIds.has(e.id)&&!skippedIds.has(e.id));
    if(unresolved.length){
     for(const e of unresolved){
@@ -290,6 +296,7 @@ function aggregateCycleSessions(data,group,unitOrder,catalog,entriesBySession){
  cycle.missing.tonnagePerSet=cycle.missing.tonnage+cycle.missing.sets;
  if(!cycle.missing.tonnagePerSet&&cycle.sets>0)cycle.tonnagePerSet=cycle.tonnage/cycle.sets;
  cycle.structureSignature=cycle.structureVerified?unitOrder.map(u=>u+'='+(unitSigs.get(u)??'')).join('|'):null;
+ cycle.executionSignature=unitOrder.map(u=>{const ex=unitExec.get(u);return u+'='+(ex?ex.performed+'~'+ex.skipped:'');}).join('|');
  return cycle;
 }
 
@@ -384,6 +391,12 @@ export function cycleStats(data,planId,{from,to,today=warsawDate(),catalog=null}
    }else if(cycle.structureSignature!==previousComplete.structureSignature){
     cycle.comparable=false;
     cycle.incomparableReasons.push('structure-changed');
+   }else if(VOLUME_METRICS.some(k=>cycle.missing[k]||previousComplete.missing[k])){
+    cycle.comparable=false;
+    cycle.incomparableReasons.push('missing-data');
+   }else if(cycle.executionSignature!==previousComplete.executionSignature){
+    cycle.comparable=false;
+    cycle.incomparableReasons.push('different-exercises');
    }else{
     for(const k of WEEK_METRICS){
      const value=cycle[k],base=previousComplete[k];
