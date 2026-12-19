@@ -23,6 +23,8 @@ class PlanOverview(BrowserHarness):
 
     def weekly(self,plan=None):
         self.settings();self.page.locator('[data-view=weekly]').click()
+        switch=self.page.locator('[data-stats-view=weekly]')
+        if switch.count():switch.click()
         if plan:self.page.locator('#weeklyPlan').select_option(plan)
 
     def metric(self,key,value):
